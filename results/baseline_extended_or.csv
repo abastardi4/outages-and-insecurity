@@ -1,0 +1,12 @@
+rule,counties,test_pct,excl_2025_07_pct,loo_min_pct
+Ex-post Oracle,"Providence, RI / Carroll, NH / Belknap, NH",69.60458210292312,60.64802852314294,
+All four weeks,"Carroll, NH / Providence, RI / Strafford, NH",61.35516551091056,49.10354237620515,49.10354237620515
+Omit largest month,"Carroll, NH / Grafton, NH / Providence, RI",58.359531393432654,44.83222410540366,44.83222410540366
+Median monthly W1,"Grafton, NH / Providence, RI / Carroll, NH",58.359531393432654,44.83222410540366,44.83222410540366
+First week only,"Carroll, NH / Belknap, NH / Strafford, NH",41.79333670659279,57.73274687073152,21.2981909389372
+Hybrid 50/50 shrinkage,"Carroll, NH / Belknap, NH / Strafford, NH",41.79333670659279,57.73274687073152,21.2981909389372
+Omit 2 largest (G=2),"Grafton, NH / Providence, RI / Caledonia, VT",40.472823141665835,19.772967149432638,19.772967149432638
+Omit 3 largest (G=3),"Grafton, NH / Providence, RI / Caledonia, VT",40.472823141665835,19.772967149432638,19.772967149432638
+CVaR-50% lower tail,"Grafton, NH / Providence, RI / Caledonia, VT",40.472823141665835,19.772967149432638,19.772967149432638
+Log-dampened W1,"Carroll, NH / Grafton, NH / Belknap, NH",38.79770258911488,53.461428599930024,19.761977242575483
+Minimax rel. regret,"Carroll, NH / Grafton, NH / Orleans, VT",24.044496610150745,32.54959896021134,8.611268466333481

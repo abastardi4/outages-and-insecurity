@@ -1,0 +1,4 @@
+rule,counties,test_ch,test_pct
+All four weeks,"Carroll, NH / Providence, RI / Strafford, NH",443804.0,61.35516551091056
+First week only,"Carroll, NH / Belknap, NH / Strafford, NH",302306.25,41.79333670659279
+Omit largest month,"Carroll, NH / Grafton, NH / Providence, RI",422135.5,58.359531393432654

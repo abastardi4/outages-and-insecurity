@@ -1,0 +1,4 @@
+rule,counties,train_cycles,test_cycles,test_pct
+All four weeks,"Rockingham, NH / Carroll, NH / Providence, RI",6,10,37.065927729079554
+First week only,"Carroll, NH / Rockingham, NH / Belknap, NH",6,10,24.972384893300948
+Omit largest month,"Rockingham, NH / Providence, RI / Washington, VT",6,10,29.23775787603121
