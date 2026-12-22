@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "snap-outage-preparedness"
 version = "1.0.0"
-description = "Does SNAP Issuance Timing Improve Power Outage Preparedness in Food-Insecure Communities? An Operations Research, Robust Optimization, Machine Learning, and Longitudinal Study."
+description = "SNAP issuance timing and county power outage preparedness across New Hampshire, Rhode Island, and Vermont (2019–2025)."
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
@@ -13,6 +13,7 @@ authors = [
     {name = "Anthony Bastardi"}
 ]
 dependencies = [
+    "gurobipy>=11.0",
     "numpy>=1.26",
     "pandas>=2.1",
     "scipy>=1.12",
@@ -22,7 +23,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-gurobi = ["gurobipy>=11.0"]
 dev = ["pytest>=8.0", "jupyter>=1.0"]
 
 [project.scripts]

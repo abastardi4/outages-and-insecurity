@@ -41,13 +41,13 @@ USDA_7DAY_REDEMPTION_PCT: dict[str, float] = {
     "US": 56.3,
 }
 
-# Baseline 2-year chronological study boundaries (verified exact match to SNAP_Study_Data.zip)
+# Two-year chronological study window (Oct 2023 - Sep 2025)
 BASELINE_START_CYCLE = "2023-10"
 BASELINE_END_CYCLE = "2025-09"
 BASELINE_TRAIN_END = "2024-08"  # Excludes 2023-10 (Essex VT missing) and 2024-09 (buffer)
 BASELINE_TEST_START = "2024-10"
 
-# Expanded 6-year longitudinal study boundaries (NH/RI/VT all >=87% EAGLE-I coverage from 2019)
+# Six-year longitudinal study window (NH/RI/VT all >=87% EAGLE-I coverage from 2019)
 EXTENDED_START_CYCLE = "2019-10"
 EXTENDED_END_CYCLE = "2025-09"
 

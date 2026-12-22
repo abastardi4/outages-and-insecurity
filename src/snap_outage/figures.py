@@ -63,7 +63,7 @@ def plot_county_timing(
     _panel(
         axes[0],
         r2,
-        "A. 2-Year Baseline (Oct 2023 – Sep 2025)",
+        "A. Two-Year Window (Oct 2023 – Sep 2025)",
         "Only Carroll and Belknap stay above 25% after omitting any single cycle",
     )
     axes[0].set_yticks(y, labels)

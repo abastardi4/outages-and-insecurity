@@ -1,8 +1,7 @@
 {
   "solver": {
-    "backend": "gurobi",
-    "version": "14.0.0",
-    "license_mode": "gurobipy_builtin_size_limited"
+    "solver": "gurobi",
+    "version": "14.0.0"
   },
   "panel_2yr": {
     "county_weeks": 2784,
@@ -51,18 +50,18 @@
       "spearman_food_vs_per1k_w1_p": 0.10678379354098351
     }
   },
-  "baseline_2yr_or": {
+  "fy2025_or": {
     "All four weeks": 61.3552,
     "First week only": 41.7933,
     "Omit largest month": 58.3595,
     "Ex-post Oracle": 69.6046
   },
-  "baseline_2yr_excl_jul2025": {
+  "fy2025_excl_jul2025": {
     "All four weeks": 49.1035,
     "First week only": 57.7327,
     "Omit largest month": 44.8322
   },
-  "baseline_2yr_ml": {
+  "fy2025_ml": {
     "Last three first weeks": 55.6849,
     "Decision tree": 53.1098
   },

@@ -212,7 +212,7 @@ def build_weeks(
 ) -> pd.DataFrame:
     """Aggregate 15-minute EAGLE-I observations into 28-day SNAP-relative county-weeks.
 
-    Matches the exact clock and missingness handling of the baseline study:
+    Clock and missingness rules:
     - Cycle starts at `anchor`:00 local time (America/New_York) on state issue day.
     - Weeks 1..4 are exact 168-hour elapsed UTC intervals (672 quarter-hours).
     - Missing timestamps are never imputed as zero.

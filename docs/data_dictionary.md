@@ -1,6 +1,6 @@
 # Data and Artifacts
 
-All calculations use strictly public government and research releases. Raw multi-GB EAGLE-I annual CSVs are never committed to Git; `src/snap_outage/prepare.py` streams them directly from Figshare v4, verifies every published MD5 checksum on the fly, and rebuilds the compact county-week panels deterministically.
+All calculations use strictly public government and research releases. Raw multi-GB EAGLE-I annual CSVs are never committed to Git; `src/snap_outage/prepare.py` streams them directly from Figshare v4, verifies every published MD5 checksum on the fly, and builds the compact county-week panels deterministically.
 
 ---
 
@@ -25,7 +25,7 @@ All calculations use strictly public government and research releases. Raw multi
 | `coverage_history.csv` | `42547714` | 12 KB | `33ef0c8549a95bcc1ef52b61c2463271` |
 | `DQI.csv` | `42547705` | 4 KB | `fca42544e0c3ee4a191985d1c6c19bc4` |
 
-ORNL's `coverage_history.csv` documents utility coverage in NH jumping from 17%–88% in 2018 to **87%–99%** in 2019–2022, while RI remained **98%–99%** and VT remained **97%–100%**. The six-year panel therefore starts in October 2019.
+ORNL's `coverage_history.csv` documents utility coverage in NH rising from 17%–88% in 2018 to **87%–99%** in 2019–2022, while RI stayed **98%–99%** and VT stayed **97%–100%**. The six-year panel therefore begins in October 2019.
 
 ### County Food Insecurity (County Health Rankings & Roadmaps)
 - **Source:** [March 2026 Supplemental Analytic CSV](https://www.countyhealthrankings.org/sites/default/files/media/document/analytic_supplement_20260325%5B1%5D.csv) and [Codebook](https://www.countyhealthrankings.org/sites/default/files/media/document/Analytic_Dataset_Codebook_Supplemental_Release_20260325%5B1%5D.pdf).
@@ -64,10 +64,10 @@ Every file in `data/processed/` shares the exact 23-column schema keyed on `(fip
 | [data/reference/county_food_insecurity.csv](../data/reference/county_food_insecurity.csv) | 29 | 29 NH/RI/VT counties with CHR 2023 food insecurity, state benchmark, issuance day, and ORNL `MCC.csv` modeled customers |
 | [data/reference/eagle_i_coverage_nh_ri_vt.csv](../data/reference/eagle_i_coverage_nh_ri_vt.csv) | 15 | ORNL utility coverage history (2018–2022) for NH, RI, and VT |
 | [data/reference/eagle_i_dqi_fema1.csv](../data/reference/eagle_i_dqi_fema1.csv) | 5 | ORNL Data Quality Index (2018–2022) for FEMA Region 1 |
-| [data/processed/county_weeks_2023_2025.csv](../data/processed/county_weeks_2023_2025.csv) | 2,784 | Exact 2-year baseline panel (Oct 2023 – Sep 2025, 6 a.m. Eastern; 418,373 snapshots, 685 matched cycles) |
-| [data/processed/county_weeks_2023_2025_midnight.csv](../data/processed/county_weeks_2023_2025_midnight.csv) | 2,784 | Midnight-anchor (`anchor = 0`) 2-year sensitivity panel |
-| [data/processed/county_weeks_2019_2025.csv](../data/processed/county_weeks_2019_2025.csv) | 8,352 | Expanded 6-year panel (Oct 2019 – Sep 2025, 6 a.m. Eastern; 1,173,130 snapshots, 2,045 matched cycles) |
-| [data/processed/county_weeks_2019_2025_midnight.csv](../data/processed/county_weeks_2019_2025_midnight.csv) | 8,352 | Midnight-anchor (`anchor = 0`) 6-year sensitivity panel |
+| [data/processed/county_weeks_2023_2025.csv](../data/processed/county_weeks_2023_2025.csv) | 2,784 | Two-year panel (Oct 2023 – Sep 2025, 6 a.m. Eastern; 418,373 snapshots, 685 matched cycles) |
+| [data/processed/county_weeks_2023_2025_midnight.csv](../data/processed/county_weeks_2023_2025_midnight.csv) | 2,784 | Midnight-anchor (`anchor = 0`) two-year sensitivity panel |
+| [data/processed/county_weeks_2019_2025.csv](../data/processed/county_weeks_2019_2025.csv) | 8,352 | Six-year panel (Oct 2019 – Sep 2025, 6 a.m. Eastern; 1,173,130 snapshots, 2,045 matched cycles) |
+| [data/processed/county_weeks_2019_2025_midnight.csv](../data/processed/county_weeks_2019_2025_midnight.csv) | 8,352 | Midnight-anchor (`anchor = 0`) six-year sensitivity panel |
 
 ### Saved Analysis Tables (`results/`)
 
@@ -77,12 +77,12 @@ Every file in `data/processed/` shares the exact 23-column schema keyed on `(fip
 | `county_results_2yr.csv`, `county_results_6yr.csv` | County-level first-week share, LOO floor, omitted cycle, win count, Gini concentration, and per-1k MCC burden |
 | `window_72h_2yr.csv` | Matched 72-hour vs. 7-day sensitivity across counties |
 | `anchor_sensitivity_6yr.csv` | 6 a.m. vs. midnight cycle anchor comparison across 72 cycles |
-| `baseline_shortlists.csv`, `baseline_test_months.csv` | FY2025 fixed three-county lists and month-by-month test customer-hours |
-| `baseline_omit_each_month.csv`, `baseline_capacity_test.csv` | Single-test-month omission reversal table and capacity sweep ($k = 1..5$) |
-| `baseline_unscreened_29.csv` | FY2025 comparison across all 29 counties without the food-insecurity screen |
+| `fy2025_shortlists.csv`, `fy2025_test_months.csv` | FY2025 fixed three-county lists and month-by-month test customer-hours |
+| `fy2025_omit_each_month.csv`, `fy2025_capacity_test.csv` | Single-test-month omission reversal table and capacity sweep ($k = 1..5$) |
+| `fy2025_unscreened_29.csv` | FY2025 comparison across all 29 counties without the food-insecurity screen |
 | `rolling_5yr_yearly_abs.csv`, `rolling_5yr_summary_abs.csv` | Five-year rolling backtest (FY2021–FY2025) on absolute customer-hours |
 | `rolling_5yr_summary_per1k.csv` | Five-year rolling backtest normalized per 1,000 modeled electric customers (`MCC.csv`) |
 | `rolling_5yr_summary_unscreened29.csv` | Five-year rolling backtest across all 29 unscreened counties |
-| `baseline_monthly_ml.csv`, `baseline_monthly_ml_summary.csv` | FY2025 monthly updating comparison (`Last three first weeks` vs. `DecisionTreeRegressor`) |
+| `fy2025_monthly_ml.csv`, `fy2025_monthly_ml_summary.csv` | FY2025 monthly updating comparison (`Last three first weeks` vs. `DecisionTreeRegressor`) |
 | `expanding_60m_ml_online_summary.csv`, `hedge_online_weights.csv` | 60-month causal ML and Hedge online-learning benchmark and weight trajectory |
-| `summary.json` | Machine-readable provenance receipt (solver version, license mode, headline counts, and top results) |
+| `summary.json` | Machine-readable run summary (Gurobi version, headline counts, and key metrics) |

@@ -1,11 +1,10 @@
-"""Reproducible end-to-end runner for the SNAP issuance and power outage study."""
+"""End-to-end runner for the SNAP issuance and power outage study."""
 
 from __future__ import annotations
 
 import argparse
 import json
 
-import numpy as np
 import pandas as pd
 
 from snap_outage.config import (
@@ -21,13 +20,11 @@ from snap_outage.figures import (
     plot_rolling_validation,
 )
 from snap_outage.ml_online import (
-    run_baseline_monthly_ml,
     run_expanding_ml_and_online_learning,
+    run_fy2025_monthly_ml,
 )
 from snap_outage.optimization import (
-    SolverChoice,
-    choose_baseline_lists,
-    choose_extended_lists,
+    choose_primary_lists,
     compute_oracle,
     solver_metadata,
 )
@@ -50,24 +47,23 @@ from snap_outage.validation import (
 )
 
 
-def run_all(solver: SolverChoice = "auto") -> dict:
-    """Run all four study phases and emit compact, directly referenced tables and 3 figures."""
+def run_all() -> dict:
+    """Run all study phases in Gurobi and write tables and figures."""
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     FIGURES_DIR.mkdir(parents=True, exist_ok=True)
 
-    smeta = solver_metadata(solver)
-    print(f"MILP solver: {smeta['backend']} {smeta['version']} ({smeta['license_mode']})")
+    smeta = solver_metadata()
+    print(f"Solver: {smeta['solver']} {smeta['version']}")
 
     ref = load_reference_counties()
     mcc_series = ref.set_index("fips")["customers_modeled"]
     labels = (ref.set_index("fips")["county"] + ", " + ref.set_index("fips")["state"]).to_dict()
 
-    # Load verified 2-year baseline and 6-year longitudinal panels
     weeks_2yr = load_weeks(DATA_PROC_DIR / "county_weeks_2023_2025.csv")
     weeks_6yr = load_weeks(DATA_PROC_DIR / "county_weeks_2019_2025.csv")
     weeks_6yr_mid = load_weeks(DATA_PROC_DIR / "county_weeks_2019_2025_midnight.csv")
 
-    # Phase 2: Timing exposure and sensitivity (2-year baseline + 6-year check)
+    # Timing exposure and sensitivity (2-year and 6-year windows)
     cycles_2yr = compare_weeks(weeks_2yr)
     state_2yr = state_timing_summary(cycles_2yr, drop_cycle="2024-04")
     counties_2yr = summarize_counties(cycles_2yr, reference=ref)
@@ -89,12 +85,12 @@ def run_all(solver: SolverChoice = "auto") -> dict:
     win72_2yr.to_csv(RESULTS_DIR / "window_72h_2yr.csv")
     anchor_6yr.to_csv(RESULTS_DIR / "anchor_sensitivity_6yr.csv")
 
-    # Phase 3: Baseline FY2025 OR evaluation (exact reproduction + MILP extensions)
+    # FY2025 fixed-list evaluation and sensitivity
     focus_fips = list(focus_2yr.index)
     all_tr_2, w1_tr_2, test_2 = split_history(
         weeks_2yr, focus_fips, train_end=BASELINE_TRAIN_END, test_start=BASELINE_TEST_START
     )
-    picks_base = choose_baseline_lists(all_tr_2, w1_tr_2, k=3, solver=solver)
+    picks_base = choose_primary_lists(all_tr_2, w1_tr_2, k=3)
     hours_base, scores_base = evaluate_picks(picks_base, test_2)
     shortlists_base = pd.DataFrame(
         {
@@ -107,13 +103,12 @@ def run_all(solver: SolverChoice = "auto") -> dict:
     test_months_base = hours_base.copy()
     test_months_base["eligible_total"] = test_2.sum(axis=1)
     omit_base = leave_one_test_month_out(picks_base, test_2)
-    cap_base = capacity_sweep(all_tr_2, w1_tr_2, test_2, range(1, 6), extended=False, solver=solver)
+    cap_base = capacity_sweep(all_tr_2, w1_tr_2, test_2, range(1, 6), include_all_rules=False)
 
-    # Unscreened all-29-county check on FY2025 baseline
     all_tr_29, w1_tr_29, test_29 = split_history(
         weeks_2yr, list(counties_2yr.index), train_end=BASELINE_TRAIN_END, test_start=BASELINE_TEST_START
     )
-    picks_29 = choose_baseline_lists(all_tr_29, w1_tr_29, k=3, solver=solver)
+    picks_29 = choose_primary_lists(all_tr_29, w1_tr_29, k=3)
     _, scores_29 = evaluate_picks(picks_29, test_29)
     unscreened_2yr = pd.DataFrame(
         {
@@ -125,21 +120,21 @@ def run_all(solver: SolverChoice = "auto") -> dict:
         }
     )
 
-    shortlists_base.to_csv(RESULTS_DIR / "baseline_shortlists.csv", index=False)
-    test_months_base.to_csv(RESULTS_DIR / "baseline_test_months.csv")
-    omit_base.to_csv(RESULTS_DIR / "baseline_omit_each_month.csv")
-    cap_base.to_csv(RESULTS_DIR / "baseline_capacity_test.csv")
-    unscreened_2yr.to_csv(RESULTS_DIR / "baseline_unscreened_29.csv", index=False)
+    shortlists_base.to_csv(RESULTS_DIR / "fy2025_shortlists.csv", index=False)
+    test_months_base.to_csv(RESULTS_DIR / "fy2025_test_months.csv")
+    omit_base.to_csv(RESULTS_DIR / "fy2025_omit_each_month.csv")
+    cap_base.to_csv(RESULTS_DIR / "fy2025_capacity_test.csv")
+    unscreened_2yr.to_csv(RESULTS_DIR / "fy2025_unscreened_29.csv", index=False)
 
-    # Phase 3B: 5-year expanding rolling backtest (FY2021-FY2025)
+    # Five-year expanding rolling backtest (FY2021-FY2025)
     yearly_abs, _, summary_abs = rolling_multiyear_backtest(
-        weeks_6yr, focus_fips, k=3, normalize_per_1k=None, solver=solver
+        weeks_6yr, focus_fips, k=3, normalize_per_1k=None
     )
-    yearly_rate, _, summary_rate = rolling_multiyear_backtest(
-        weeks_6yr, focus_fips, k=3, normalize_per_1k=mcc_series, solver=solver
+    _, _, summary_rate = rolling_multiyear_backtest(
+        weeks_6yr, focus_fips, k=3, normalize_per_1k=mcc_series
     )
     _, _, summary_all29 = rolling_multiyear_backtest(
-        weeks_6yr, list(ref["fips"]), k=3, normalize_per_1k=None, solver=solver
+        weeks_6yr, list(ref["fips"]), k=3, normalize_per_1k=None
     )
 
     yearly_abs.to_csv(RESULTS_DIR / "rolling_5yr_yearly_abs.csv", index=False)
@@ -147,20 +142,20 @@ def run_all(solver: SolverChoice = "auto") -> dict:
     summary_rate.to_csv(RESULTS_DIR / "rolling_5yr_summary_per1k.csv", index=False)
     summary_all29.to_csv(RESULTS_DIR / "rolling_5yr_summary_unscreened29.csv", index=False)
 
-    # Phase 4: Monthly ML (baseline 12-month + 60-month expanding) & Online Hedge
-    ml_base_monthly, ml_base_summary = run_baseline_monthly_ml(
+    # Monthly ML and Online Hedge
+    ml_fy25_monthly, ml_fy25_summary = run_fy2025_monthly_ml(
         weeks_2yr, focus_fips, w1_tr_2.index, test_2, k=3
     )
     _, ml_60m_summary, hedge_weights = run_expanding_ml_and_online_learning(
-        weeks_6yr, focus_fips, eval_start="2020-10", eval_end="2025-09", k=3, eta=2.0, solver=solver
+        weeks_6yr, focus_fips, eval_start="2020-10", eval_end="2025-09", k=3, eta=2.0
     )
 
-    ml_base_monthly.to_csv(RESULTS_DIR / "baseline_monthly_ml.csv")
-    ml_base_summary.to_csv(RESULTS_DIR / "baseline_monthly_ml_summary.csv", index=False)
+    ml_fy25_monthly.to_csv(RESULTS_DIR / "fy2025_monthly_ml.csv")
+    ml_fy25_summary.to_csv(RESULTS_DIR / "fy2025_monthly_ml_summary.csv", index=False)
     ml_60m_summary.to_csv(RESULTS_DIR / "expanding_60m_ml_online_summary.csv", index=False)
     hedge_weights.to_csv(RESULTS_DIR / "hedge_online_weights.csv")
 
-    # Three clean figures
+    # Three figures
     plot_county_timing(focus_2yr, focus_6yr, FIGURES_DIR / "county_timing.png")
     plot_decision_comparison(
         scores_base, omit_base.loc["2025-07"], cap_base, FIGURES_DIR / "decision_comparison.png"
@@ -191,16 +186,16 @@ def run_all(solver: SolverChoice = "auto") -> dict:
             "above_25_loo_min": int((focus_6yr["lowest_pct"] > 25.0).sum()),
             "nonparametric_tests": tests_6yr,
         },
-        "baseline_2yr_or": {
+        "fy2025_or": {
             **{r: round(float(scores_base[r]), 4) for r in scores_base.index},
             "Ex-post Oracle": round(float(oracle_2_cov), 4),
         },
-        "baseline_2yr_excl_jul2025": {
+        "fy2025_excl_jul2025": {
             r: round(float(omit_base.loc["2025-07", r]), 4) for r in scores_base.index
         },
-        "baseline_2yr_ml": {
+        "fy2025_ml": {
             row["method"]: round(float(row["test_pct"]), 4)
-            for _, row in ml_base_summary.iterrows()
+            for _, row in ml_fy25_summary.iterrows()
         },
         "rolling_5yr_abs_top4": summary_abs.head(4).to_dict(orient="records"),
         "rolling_5yr_per1k_top4": summary_rate.head(4).to_dict(orient="records"),
@@ -214,11 +209,10 @@ def run_all(solver: SolverChoice = "auto") -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description="SNAP Issuance & Power Outage Preparedness CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    p_run = sub.add_parser("run-all", help="Execute full study and generate all tables and figures")
-    p_run.add_argument("--solver", choices=["auto", "gurobi", "highs"], default="auto")
+    sub.add_parser("run-all", help="Execute full study and generate all tables and figures")
     args = parser.parse_args()
     if args.cmd == "run-all":
-        run_all(solver=args.solver)
+        run_all()
 
 
 if __name__ == "__main__":

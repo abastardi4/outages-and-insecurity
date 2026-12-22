@@ -1,22 +1,22 @@
 # Results
 
-All figures and tables below are generated directly by `PYTHONPATH=src python3 -m snap_outage.cli run-all` using **Gurobi 14.0.0** (`MIPGap = 0.0`) on verified EAGLE-I v4 and March 2026 County Health Rankings data. No household impacts, spoiled groceries, or monetary savings are estimated.
+All figures and tables below are generated directly by `PYTHONPATH=src python3 -m snap_outage.cli run-all` using **Gurobi 14.0.0** (`MIPGap = 0.0`) on MD5-verified EAGLE-I v4 and March 2026 County Health Rankings data. No household impacts, spoiled groceries, or monetary savings are estimated.
 
 ---
 
-## 1. Timing Exposure: Two-Year Baseline vs. Six-Year History
+## 1. Timing Exposure: Two-Year and Six-Year Windows
 
-### Exact Baseline Reproduction (October 2023 – September 2025)
+### Two-Year Window (October 2023 – September 2025)
 
-Rebuilding from the MD5-verified 2023–2025 Figshare EAGLE-I CSVs reproduces the baseline dataset cell-for-cell: **2,784 county-weeks**, **418,373 numeric 15-minute snapshots**, **6,267 explicit blank rows**, and **685 matched 4-week county-cycles** across 29 counties.
+The 24-cycle panel contains **2,784 county-weeks**, **418,373 numeric 15-minute snapshots**, **6,267 explicit blank rows**, and **685 matched 4-week county-cycles** across 29 counties.
 
-- **Single storms dominate state shares:** Over 2023–2025, New Hampshire's pooled first-week share is **39.9%**, but removing April 2024 alone (when a major Nor'easter hit around NH's April 5 issuance date) drops it to **20.1%**. Vermont drops from **23.2%** to **11.6%** without April 2024; Rhode Island stays near **26.2%** without April 2024 but drops to **12.8%** without July 2025.
-- **Severity versus consistency at the county level:** Among the 15 counties strictly above their state food-insecurity rate, 7 exceed the 25% reference across all matched cycles, but only **Carroll, NH** (**69.0%**, LOO minimum **35.4%**) and **Belknap, NH** (**51.8%**, LOO minimum **28.2%**) stay above 25% after removing every individual month. Notably, Carroll's first week was its largest week in only **4 of 24 cycles** (high severity, low frequency), whereas Belknap's first week was largest in **8 of 24 cycles**.
+- **Single storms dominate state shares:** Over 2023–2025, New Hampshire's pooled first-week share is **39.9%**, but removing April 2024 alone (when a major Nor'easter hit around New Hampshire's April 5 issuance date) drops it to **20.1%**. Vermont drops from **23.2%** to **11.6%** without April 2024; Rhode Island stays near **26.2%** without April 2024 but drops to **12.8%** without July 2025.
+- **Severity versus consistency:** Among the 15 counties strictly above their state food-insecurity rate, 7 exceed the 25% reference across all matched cycles, but only **Carroll, NH** (**69.0%**, LOO minimum **35.4%**) and **Belknap, NH** (**51.8%**, LOO minimum **28.2%**) stay above 25% after removing every individual month. Carroll's first week was its largest week in only **4 of 24 cycles** (high severity, low frequency), whereas Belknap's first week was largest in **8 of 24 cycles**.
 - **72-hour window check:** Restricting each week to its first 72 hours yields 607 matched county-cycles; Strafford (84.3%, LOO min 45.2%), Carroll (80.8%, LOO min 41.4%), and Belknap (68.5%, LOO min 36.4%) stay above 25% after every single-month omission ([window_72h_2yr.csv](../results/window_72h_2yr.csv)).
 
-### What Changes Over Six Full Years (October 2019 – September 2025)
+### Six-Year Window (October 2019 – September 2025)
 
-Expanding to 72 monthly SNAP cycles (**8,352 county-weeks**, **1,173,130 numeric snapshots**, **2,045 matched county-cycles**) provides an essential reality check on two-year storm noise:
+Across 72 monthly SNAP cycles (**8,352 county-weeks**, **1,173,130 numeric snapshots**, **2,045 matched county-cycles**), two-year storm distortions smooth out:
 
 | State | 2-Yr Share (%) | 2-Yr Excl. Apr 2024 (%) | 6-Yr Share (%) | 6-Yr LOO Min (%) | 6-Yr LOO Omitted Cycle | 6-Yr W1 Largest Rate (%) |
 |---|---:|---:|---:|---:|---|---:|
@@ -26,16 +26,16 @@ Expanding to 72 monthly SNAP cycles (**8,352 county-weeks**, **1,173,130 numeric
 
 ![County timing concentration across 2-year and 6-year windows](../figures/county_timing.png)
 
-1. **New Hampshire reverts to 25.4%**—almost exactly the 25% equal-time baseline—while **Rhode Island jumps to 39.3%** because Tropical Storm Isaias hit in early August 2020 (dropping August 2020 pulls RI to 22.2%).
+1. **New Hampshire reverts to 25.4%**—almost exactly the 25% equal-time reference—while **Rhode Island rises to 39.3%** due largely to Tropical Storm Isaias in August 2020 (dropping August 2020 brings RI to 22.2%).
 2. **Four of 15 higher-food-insecurity counties stay strictly above 25% under every single-month omission over six years:** **Providence, RI** (55.7%, LOO min 33.4%), **Carroll, NH** (44.9%, LOO min 29.5%), **Bennington, VT** (37.6%, LOO min 32.1%), and **Belknap, NH** (34.5%, LOO min 25.9%) ([county_results_6yr.csv](../results/county_results_6yr.csv)).
-3. **No statistical link between food insecurity and first-week timing:** Across all 29 counties over six years, Spearman correlation between food insecurity rate and first-week share is near zero ($\rho = +0.031, p = 0.875$; Mann–Whitney U test comparing above- vs. below-state counties $p = 0.266$), and pooled Week-1 win frequency is **24.5%** (versus 25% by chance). Per-1,000-customer first-week burden shows a modest positive rank correlation with food insecurity ($\rho = +0.306, p = 0.107$), reflecting higher per-customer outage intensity in rural counties (Carroll NH: 57,763 ch/1k; Essex VT: 45,758 ch/1k; Windham VT: 44,742 ch/1k versus Chittenden VT: 1,657 ch/1k).
+3. **No statistical link between food insecurity and first-week timing:** Across all 29 counties over six years, Spearman rank correlation between food-insecurity rate and first-week share is near zero ($\rho = +0.031, p = 0.875$; Mann–Whitney U test comparing above- vs. below-state counties $p = 0.266$), and pooled Week-1 win frequency is **24.5%** (versus 25% by chance). Per-1,000-customer first-week burden shows a modest positive rank correlation with food insecurity ($\rho = +0.306, p = 0.107$), reflecting higher per-customer outage intensity in rural counties (Carroll NH: 57,763 ch/1k; Essex VT: 45,758 ch/1k; Windham VT: 44,742 ch/1k versus Chittenden VT: 1,657 ch/1k).
 4. **Midnight anchor check (`anchor = 0` vs. `anchor = 6`):** Shifting the cycle start back 6 hours to midnight Eastern changes 6-year county shares by at most $\pm 3.55$ percentage points (median absolute difference $0.75$ pp), and the exact same four higher-food-insecurity counties remain strictly above 25% under LOO ([anchor_sensitivity_6yr.csv](../results/anchor_sensitivity_6yr.csv)).
 
 ---
 
-## 2. Operations Research: Baseline Reversal and Five-Year Rolling Backtest
+## 2. Operations Research: FY2025 Reversal and Five-Year Rolling Backtest
 
-### Baseline FY2025 Evaluation (10 Training Cycles, 12 Test Cycles, $k = 3$)
+### FY2025 Evaluation (10 Training Cycles, 12 Test Cycles, $k = 3$)
 
 | Rule | Selected Counties | FY2025 Coverage (%) | Excl. July 2025 (%) | Worst LOO Test Month (%) |
 |---|---|---:|---:|---:|
@@ -44,13 +44,11 @@ Expanding to 72 monthly SNAP cycles (**8,352 county-weeks**, **1,173,130 numeric
 | First week only | Carroll, NH / Belknap, NH / Strafford, NH | 41.8 | **57.7** | 21.3 |
 | *Ex-post Fixed Oracle* | *Providence, RI / Carroll, NH / Belknap, NH* | *69.6* | *60.7* | — |
 
-The winner flips completely when July 2025 is omitted because `All four weeks` and `Omit largest month` included Providence County, RI (which logged 186,989.5 first-week customer-hours in July 2025 alone), while `First week only` omitted Providence. Across capacities $k = 1..5$, `All four weeks` leads on the full FY2025 window at every capacity (`19.2%`, `54.2%`, `61.4%`, `76.8%`, `81.0%`), whereas `Omit largest month` lags sharply at $k = 1$ (`4.2%`) and $k = 2$ (`23.4%`) before catching up at $k = 3..5$ ([baseline_capacity_test.csv](../results/baseline_capacity_test.csv)).
+The winner flips when July 2025 is omitted because `All four weeks` and `Omit largest month` included Providence County, RI (186,989.5 first-week customer-hours in July 2025 alone), while `First week only` omitted Providence. Across capacities $k = 1..5$, `All four weeks` leads on the full FY2025 window at every capacity (`19.2%`, `54.2%`, `61.4%`, `76.8%`, `81.0%`), whereas `Omit largest month` trails at $k = 1$ (`4.2%`) and $k = 2$ (`23.4%`) before closing the gap at $k = 3..5$ ([fy2025_capacity_test.csv](../results/fy2025_capacity_test.csv)).
 
-Removing the food-insecurity screen on FY2025 (all 29 counties; 6 common training cycles, 10 test cycles) produces the same ordering on a larger denominator: `All four weeks` **37.1%**, `Omit largest month` **29.2%**, `First week only` **25.0%** ([baseline_unscreened_29.csv](../results/baseline_unscreened_29.csv)).
+Removing the food-insecurity screen on FY2025 (all 29 counties; 6 common training cycles, 10 test cycles) yields the same ordering on a larger denominator: `All four weeks` **37.1%**, `Omit largest month` **29.2%**, `First week only` **25.0%** ([fy2025_unscreened_29.csv](../results/fy2025_unscreened_29.csv)).
 
-### Expanding Five-Year Rolling Backtest (FY2021–FY2025, 60 Unseen Months, $k = 3$)
-
-Testing across five separate unseen years reveals three structural mechanisms that a single test year cannot expose:
+### Five-Year Expanding Rolling Backtest (FY2021–FY2025, 60 Unseen Months, $k = 3$)
 
 | Rule ($k = 3$) | 5-Yr Pooled Absolute (%) | 5-Yr LOO-Min Absolute (%) | 5-Yr Pooled Per-1k MCC (%) | 5-Yr Annual Std Per-1k (%) | 5-Yr Pooled All-29 Unscreened (%) |
 |---|---:|---:|---:|---:|---:|
@@ -67,17 +65,17 @@ Testing across five separate unseen years reveals three structural mechanisms th
 
 ![Five-year rolling OR and 60-month ML/Online comparison](../figures/rolling_validation.png)
 
-1. **History length changes the bias–variance balance:** With only 10 training cycles in the baseline FY2025 split, `First week only` missed Providence, RI and scored 41.8%. Once the expanding training window reaches 48 cycles in FY2025, `First week only`, `Omit largest month`, and `Hybrid 50/50` all select the exact hindsight Oracle trio (**69.6%**) ([rolling_5yr_yearly_abs.csv](../results/rolling_5yr_yearly_abs.csv)).
-2. **Volume versus per-customer rate flips which rules win:** On raw customer-hours, rare hurricane/snowstorm spikes in high-customer counties dominate total volume, so deleting large months ($\Gamma = 1$, CVaR-50%) hurts pooled coverage (**33.9%** and **28.5%** vs. **45.1%** for `First week only`). Once normalized per 1,000 modeled customers (`MCC.csv`), **`All four weeks`, `Log-dampened W1`, and `Median monthly W1` tie for first at 48.4%**, winning all five test years with tiny annual dispersion ($\sigma = 4.0\%$ vs. $14.0\%$ for `First week only`) ([rolling_5yr_summary_per1k.csv](../results/rolling_5yr_summary_per1k.csv)).
-3. **Unscreened 29-county robustness:** Across all 29 counties over five years, **`Omit largest month` ($\Gamma = 1$ MILP) ranks #1 overall (27.3% pooled, 26.0% LOO-min)**, outperforming both `All four weeks` (22.8%) and `First week only` (21.0%) ([rolling_5yr_summary_unscreened29.csv](../results/rolling_5yr_summary_unscreened29.csv)).
+1. **History length shifts the bias–variance trade-off:** With 10 training cycles in the two-year FY2025 split, `First week only` missed Providence, RI and scored 41.8%. With 48 expanding training cycles in FY2025, `First week only`, `Omit largest month`, and `Hybrid 50/50` all select the exact hindsight Oracle trio (**69.6%**) ([rolling_5yr_yearly_abs.csv](../results/rolling_5yr_yearly_abs.csv)).
+2. **Volume versus per-customer rate flips the ranking:** On raw customer-hours, rare storm spikes in high-customer counties drive total volume, so deleting large months ($\Gamma = 1$, CVaR-50%) reduces pooled coverage (**33.9%** and **28.5%** vs. **45.1%** for `First week only`). Once normalized per 1,000 modeled customers (`MCC.csv`), **`All four weeks`, `Log-dampened W1`, and `Median monthly W1` tie for first at 48.4%**, winning all five test years with low dispersion ($\sigma = 4.0\%$ vs. $14.0\%$ for `First week only`) ([rolling_5yr_summary_per1k.csv](../results/rolling_5yr_summary_per1k.csv)).
+3. **Unscreened 29-county robustness:** Across all 29 counties over five years, **`Omit largest month` ($\Gamma = 1$ MILP) ranks #1 overall (27.3% pooled, 26.0% LOO-min)**, outperforming `All four weeks` (22.8%) and `First week only` (21.0%) ([rolling_5yr_summary_unscreened29.csv](../results/rolling_5yr_summary_unscreened29.csv)).
 
 ---
 
 ## 3. Monthly Machine Learning vs. Online Learning (Hedge)
 
-### Baseline 12-Month Check (FY2025)
+### FY2025 12-Month Check
 - **Last three first weeks:** **55.7%** overall (**41.7%** excluding July 2025); strictly beats the tree in **5 of 12 months** (6 ties).
-- **Decision tree (`max_depth=2`):** **53.1%** overall (**38.1%** excluding July 2025); strictly beats the baseline in **1 of 12 months** ([baseline_monthly_ml_summary.csv](../results/baseline_monthly_ml_summary.csv)).
+- **Decision tree (`max_depth=2`):** **53.1%** overall (**38.1%** excluding July 2025); strictly beats the heuristic in **1 of 12 months** ([fy2025_monthly_ml_summary.csv](../results/fy2025_monthly_ml_summary.csv)).
 
 ### 60-Month Expanding Benchmark (October 2020 – September 2025)
 
@@ -96,14 +94,14 @@ Testing across five separate unseen years reveals three structural mechanisms th
 | ML: Gradient Boosting | 27.7 | 36.0 | 32.4 | 24.9 |
 | ML: Ridge ($\log(1+y)$) | 27.4 | 35.3 | 33.2 | 24.7 |
 
-Even with 60 evaluation months and up to five years of expanding training history, **every supervised ML model trails cumulative historical ranking by 14 to 18 percentage points**. Short-horizon lag regressors chase transient storm spikes in a system where month-to-month extreme weather is nearly memoryless. By contrast, **Hedge online learning** adapts purely from observed monthly coverage and finishes within **0.67 percentage points** of the best fixed hindsight expert (**45.0%** vs. **45.7%**) ([expanding_60m_ml_online_summary.csv](../results/expanding_60m_ml_online_summary.csv)).
+Across 60 unseen months and up to five years of expanding history, **every supervised ML regressor trails cumulative historical ranking by 14 to 18 percentage points**. Short-horizon lag features chase transient storm spikes in a process where month-to-month extreme weather is nearly memoryless. **Hedge online learning** adapts purely from observed monthly coverage and finishes within **0.67 percentage points** of the best fixed hindsight expert (**45.0%** vs. **45.7%**) ([expanding_60m_ml_online_summary.csv](../results/expanding_60m_ml_online_summary.csv)).
 
 ---
 
 ## 4. Limitations
 
-1. **Commercial and residential accounts are combined:** EAGLE-I counts electric customer accounts across all sectors. Customer-hours cannot be converted into household counts or SNAP recipient impacts.
-2. **Missing observations remain ambiguous:** Absent 15-minute records can represent either zero outages or utility scraper outages. Screening on `matched4` removes wholly empty weeks, but partial-week dropouts remain possible.
-3. **Modeled retrospective food-insecurity screen:** County Health Rankings Measure 139 (Feeding America Map the Meal Gap 2023) is model-derived and released retrospectively. All multi-year benchmarks are therefore reported both with and without this screen.
+1. **Commercial and residential accounts are combined:** EAGLE-I records electric customer accounts across all sectors. Customer-hours cannot be converted into household counts or SNAP recipient impacts.
+2. **Missing observations remain ambiguous:** Absent 15-minute records can represent either zero outages or utility scraper outages. Screening on `matched4` removes wholly empty weeks, though partial-week dropouts remain possible.
+3. **Modeled retrospective food-insecurity screen:** County Health Rankings Measure 139 (Feeding America Map the Meal Gap 2023) is model-derived and released retrospectively. Multi-year benchmarks are therefore reported both with and without this screen.
 4. **Spatial storm correlation:** Multi-county storms hit neighboring New England counties simultaneously; 2,045 matched county-cycles are not 2,045 independent experiments. Leave-one-month-out and multi-year rolling evaluations are used specifically to avoid treating correlated counties as independent trials.
 5. **No causal or economic claims:** Neither food spoilage, retail disruption, nor intervention savings can be identified from these files.
