@@ -1,22 +1,20 @@
-"""Anti-leakage, online Hedge invariants, and exact MILP k-Medoids verification tests."""
+"""Anti-leakage, solver parity (Gurobi vs HiGHS), and online Hedge invariant tests."""
 
 from __future__ import annotations
 
-from itertools import combinations
-
 import numpy as np
-import pandas as pd
 import pytest
 
-from snap_outage.clustering import (
-    build_county_feature_matrix,
-    compute_distance_matrix,
-    solve_k_medoids_milp,
-)
-from snap_outage.config import DATA_PROC_DIR
+from snap_outage.config import BASELINE_TEST_START, BASELINE_TRAIN_END, DATA_PROC_DIR
 from snap_outage.ml_online import run_expanding_ml_and_online_learning
+from snap_outage.optimization import (
+    detect_solver,
+    solve_cvar_milp,
+    solve_gamma_robust_milp,
+    solve_minimax_regret_milp,
+)
 from snap_outage.prepare import load_reference_counties
-from snap_outage.timing import compare_weeks, load_weeks, summarize_counties
+from snap_outage.timing import load_weeks
 from snap_outage.validation import split_history
 
 
@@ -24,27 +22,34 @@ def test_split_history_rejects_temporal_leakage() -> None:
     weeks = load_weeks(DATA_PROC_DIR / "county_weeks_2023_2025.csv")
     ref = load_reference_counties()
     focus_fips = ref.loc[ref["above_state"], "fips"].tolist()
-    # Including September 2024 in training overlaps NH's 28-day window with Oct 1 RI/VT test start
+    # Including September 2024 overlaps NH's 28-day window with Oct 1 RI/VT test start
     with pytest.raises(ValueError, match="Temporal leakage"):
         split_history(weeks, focus_fips, train_end="2024-09", test_start="2024-10")
 
 
-def test_exact_k_medoids_milp_matches_bruteforce() -> None:
-    weeks = load_weeks(DATA_PROC_DIR / "county_weeks_2019_2025.csv")
+def test_gurobi_and_highs_produce_identical_optima() -> None:
+    if detect_solver("auto") != "gurobi":
+        pytest.skip("gurobipy not active in this environment")
+    weeks = load_weeks(DATA_PROC_DIR / "county_weeks_2023_2025.csv")
     ref = load_reference_counties()
-    summary = summarize_counties(compare_weeks(weeks), reference=ref)
-    X = build_county_feature_matrix(summary)
-    # Test on the 15 above-state counties so brute force over C(15, 3) = 455 is instant
-    sub_idx = summary[summary["above_state"]].index.tolist()
-    X_sub = X.loc[sub_idx]
-    for geom in ("euclidean", "mahalanobis"):
-        D = compute_distance_matrix(X_sub, geom)
-        sol = solve_k_medoids_milp(D, sub_idx, k=3, geometry=geom)
-        best_bf = min(
-            float(D[:, list(meds)].min(axis=1).sum())
-            for meds in combinations(range(len(sub_idx)), 3)
-        )
-        assert sol.objective == pytest.approx(best_bf, rel=1e-9, abs=1e-6)
+    focus_fips = ref.loc[ref["above_state"], "fips"].tolist()
+    _, w1_tr, _ = split_history(
+        weeks, focus_fips, train_end=BASELINE_TRAIN_END, test_start=BASELINE_TEST_START
+    )
+    for gamma in (1, 2):
+        g = solve_gamma_robust_milp(w1_tr, k=3, gamma=gamma, solver="gurobi")
+        h = solve_gamma_robust_milp(w1_tr, k=3, gamma=gamma, solver="highs")
+        assert g.solver == "gurobi" and h.solver == "highs"
+        assert g.objective_value == pytest.approx(h.objective_value, rel=1e-9, abs=1e-6)
+        assert set(g.selected_fips) == set(h.selected_fips)
+
+    gc = solve_cvar_milp(w1_tr, k=3, alpha=0.50, solver="gurobi")
+    hc = solve_cvar_milp(w1_tr, k=3, alpha=0.50, solver="highs")
+    assert gc.objective_value == pytest.approx(hc.objective_value, rel=1e-9, abs=1e-6)
+
+    gr = solve_minimax_regret_milp(w1_tr, k=3, relative=True, solver="gurobi")
+    hr = solve_minimax_regret_milp(w1_tr, k=3, relative=True, solver="highs")
+    assert gr.objective_value == pytest.approx(hr.objective_value, rel=1e-9, abs=1e-6)
 
 
 def test_hedge_online_weights_simplex_invariants() -> None:

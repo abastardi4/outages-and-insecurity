@@ -1,5 +1,9 @@
 {
-  "solver_used": "gurobi",
+  "solver": {
+    "backend": "gurobi",
+    "version": "14.0.0",
+    "license_mode": "gurobipy_builtin_size_limited"
+  },
   "panel_2yr": {
     "county_weeks": 2784,
     "numeric_snapshots": 418373,
@@ -50,7 +54,8 @@
   "baseline_2yr_or": {
     "All four weeks": 61.3552,
     "First week only": 41.7933,
-    "Omit largest month": 58.3595
+    "Omit largest month": 58.3595,
+    "Ex-post Oracle": 69.6046
   },
   "baseline_2yr_excl_jul2025": {
     "All four weeks": 49.1035,
@@ -61,7 +66,7 @@
     "Last three first weeks": 55.6849,
     "Decision tree": 53.1098
   },
-  "rolling_5yr_abs_top3": [
+  "rolling_5yr_abs_top4": [
     {
       "rule": "Ex-post Oracle",
       "pooled_60m_coverage_pct": 61.33326267296666,
@@ -107,7 +112,7 @@
       "years_best_non_oracle": 0.0
     }
   ],
-  "rolling_5yr_per1k_top3": [
+  "rolling_5yr_per1k_top4": [
     {
       "rule": "Ex-post Oracle",
       "pooled_60m_coverage_pct": 58.54183906349647,
@@ -193,15 +198,6 @@
       "median_monthly_pct": 37.5024508426088,
       "loo_min_60m_pct": 41.51263686393145,
       "gap_vs_best_expert_pp": -2.16976926943412
-    },
-    {
-      "method": "Expanding All-4-Weeks",
-      "pooled_60m_pct": 40.55788114759853,
-      "mean_monthly_pct": 39.37441829973053,
-      "median_monthly_pct": 37.5024508426088,
-      "loo_min_60m_pct": 37.86594906086354,
-      "gap_vs_best_expert_pp": -5.126707572572897
     }
-  ],
-  "clustering_euclidean_vs_mahalanobis_ari": 0.0705
+  ]
 }

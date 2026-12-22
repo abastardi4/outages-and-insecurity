@@ -50,6 +50,23 @@ def detect_solver(prefer: SolverChoice = "auto") -> str:
         return "highs"
 
 
+def solver_metadata(prefer: SolverChoice = "auto") -> dict[str, str]:
+    """Return exact solver backend, version, and license mode for run provenance."""
+    import os
+
+    backend = detect_solver(prefer)
+    if backend == "gurobi":
+        import gurobipy as gp  # type: ignore
+
+        ver = ".".join(str(v) for v in gp.gurobi.version())
+        lic_env = os.environ.get("GRB_LICENSE_FILE", "")
+        mode = "external_license_file" if lic_env else "gurobipy_builtin_size_limited"
+        return {"backend": "gurobi", "version": ver, "license_mode": mode}
+    import scipy
+
+    return {"backend": "highs", "version": scipy.__version__, "license_mode": "open_source_scipy"}
+
+
 @dataclass(frozen=True)
 class SelectionResult:
     name: str
