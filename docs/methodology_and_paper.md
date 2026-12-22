@@ -128,7 +128,7 @@ All baseline 2-year calculations reproduce cell-for-cell (685 matched county-cyc
 Solving exact global $k$-Medoids MILPs ($k=4$, 0% gap) on all 29 counties' 6-year observed profiles reveals extreme sensitivity to inner-product choice:
 - **Pairwise Adjusted Rand Index:** Euclidean vs. Mahalanobis = **0.07**; Mahalanobis vs. Manhattan = **0.14**; Mahalanobis vs. Cosine = **0.08**; Euclidean vs. Cosine = **0.42**; Manhattan vs. Cosine = **0.68**.
 - **Mahalanobis archetypes ($k=4$):**
-  1. *Extreme Coastal Storm Concentration* (exemplar **Kent, RI**; 2 counties: Kent & Providence RI): mean W1 share **48.0%**, Gini **0.90**, food insecurity **11.6%**.
+  1. *Extreme Coastal Storm Concentration* (exemplar **Providence, RI**; 2 counties: Providence & Kent RI): mean W1 share **48.0%**, Gini **0.90**, food insecurity **11.6%**.
   2. *High-Intensity Rural Outage Burden* (exemplar **Windsor, VT**; 10 counties, 7 above state FI): mean per-1k burden **25,807 ch/1k**, W1 win rate **26.5%**, mean FI **12.1%**.
   3. *Moderate Mixed Exposure* (exemplar **Washington, VT**; 8 counties, 5 above state FI): mean W1 share **27.1%**, per-1k burden **12,495 ch/1k**, mean FI **12.3%**.
   4. *Low-Exposure Urban/Suburban Baseline* (exemplar **Hillsborough, NH**; 9 counties, only 2 above state FI): mean W1 share **19.7%**, per-1k burden **5,927 ch/1k**, Gini **0.77**.

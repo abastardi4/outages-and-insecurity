@@ -148,10 +148,11 @@ PYTHONPATH=src python3 -m snap_outage.cli run-all
 
 ### 2. Using a Virginia Tech / Academic Gurobi License
 
-All MILP models in `src/snap_outage/optimization.py` and `src/snap_outage/clustering.py` automatically detect an active **Gurobi** installation (`gurobipy`) and solve to `MIPGap = 0.0`, falling back seamlessly to **SciPy HiGHS** (`mip_rel_gap = 0.0`) when Gurobi is absent. To force Gurobi explicitly:
+All MILP models in `src/snap_outage/optimization.py` and `src/snap_outage/clustering.py` automatically detect **Gurobi (`gurobipy`)** and solve to `MIPGap = 0.0`, falling back seamlessly to **SciPy HiGHS** (`mip_rel_gap = 0.0`) when Gurobi is absent. All models in this study contain 30–870 variables, so `gurobipy` solves every model cleanly even off-campus; for larger national extensions using the Virginia Tech floating token server (requires VT Wi-Fi or VT VPN), place VT's `gurobi.lic` (`TOKENSERVER=gurobi.software.vt.edu`) locally and point `GRB_LICENSE_FILE` to it:
 
 ```bash
 pip install gurobipy
+export GRB_LICENSE_FILE="$HOME/gurobi.lic"   # when connected to VT Wi-Fi or VT VPN
 PYTHONPATH=src python3 -m snap_outage.cli run-all --solver gurobi
 ```
 

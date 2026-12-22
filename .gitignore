@@ -15,6 +15,9 @@ build/
 .idea/
 .ipynb_checkpoints/
 
+# Gurobi license files (keep local, never commit)
+*.lic
+
 # Multi-GB raw EAGLE-I source downloads (rebuilt via prepare.py)
 data/raw/
 *.part

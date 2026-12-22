@@ -1,5 +1,5 @@
 {
-  "solver_used": "highs",
+  "solver_used": "gurobi",
   "panel_2yr": {
     "county_weeks": 2784,
     "numeric_snapshots": 418373,
