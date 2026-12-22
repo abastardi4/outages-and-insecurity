@@ -1,23 +1,34 @@
-"""End-to-end runner for the SNAP issuance and power outage study."""
+"""End-to-end CLI runner for the SNAP issuance and power outage preparedness study."""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import math
+import platform
+import subprocess
+from pathlib import Path
 
+import matplotlib
+import numpy as np
 import pandas as pd
+import scipy
+import sklearn
 
 from snap_outage.config import (
-    BASELINE_TEST_START,
-    BASELINE_TRAIN_END,
-    DATA_PROC_DIR,
-    FIGURES_DIR,
-    RESULTS_DIR,
+    DATA_DIR,
+    DEFAULT_ANCHOR_HOUR,
+    REPO_ROOT,
+    SHORT_TEST_START,
+    SHORT_TRAIN_END,
+    STUDY_TZ,
 )
 from snap_outage.figures import (
     plot_county_timing,
     plot_decision_comparison,
-    plot_rolling_validation,
+    plot_ml_and_cross_week,
+    plot_month_sensitivity,
 )
 from snap_outage.ml_online import (
     run_expanding_ml_and_online_learning,
@@ -28,9 +39,10 @@ from snap_outage.optimization import (
     compute_oracle,
     solver_metadata,
 )
-from snap_outage.prepare import load_reference_counties
+from snap_outage.prepare import load_reference_counties, rebuild_reference_tables
 from snap_outage.timing import (
     anchor_sensitivity,
+    audit_peaks_above_mcc,
     compare_weeks,
     load_weeks,
     nonparametric_timing_tests,
@@ -40,30 +52,104 @@ from snap_outage.timing import (
 )
 from snap_outage.validation import (
     capacity_sweep,
+    common_calendar_screening_comparison,
+    cross_week_prediction_matrix,
     evaluate_picks,
     leave_one_test_month_out,
+    normalization_cross_evaluation,
+    paired_month_deletion_sensitivity,
     rolling_multiyear_backtest,
-    split_history,
+    split_history_with_audit,
 )
 
 
-def run_all() -> dict:
-    """Run all study phases in Gurobi and write tables and figures."""
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    FIGURES_DIR.mkdir(parents=True, exist_ok=True)
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(2**20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _git_revision() -> str | None:
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == 0:
+            return proc.stdout.strip()
+    except OSError:
+        pass
+    return None
+
+
+def _sanitize_for_json(obj: object) -> object:
+    """Recursively convert NaN/Inf/numpy scalars into strict JSON-safe Python primitives."""
+    if obj is None:
+        return None
+    if isinstance(obj, (bool, np.bool_)):
+        return bool(obj)
+    if isinstance(obj, (int, np.integer)):
+        return int(obj)
+    if isinstance(obj, (float, np.floating)):
+        v = float(obj)
+        return None if (math.isnan(v) or math.isinf(v)) else v
+    if isinstance(obj, dict):
+        return {str(k): _sanitize_for_json(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_for_json(v) for v in obj]
+    if pd.isna(obj):
+        return None
+    return obj
+
+
+def records_for_json(frame: pd.DataFrame) -> list[dict[str, object]]:
+    """Convert a DataFrame to strict JSON-safe records (missing numeric entries -> None)."""
+    clean = frame.astype(object).where(frame.notna(), None)
+    return [_sanitize_for_json(rec) for rec in clean.to_dict(orient="records")]
+
+
+def run_all(
+    data_dir: Path | None = None,
+    output_dir: Path | None = None,
+) -> dict:
+    """Execute all study phases in Gurobi and write CSV tables, figures, and strict JSON."""
+    data_root = Path(data_dir).resolve() if data_dir is not None else DATA_DIR
+    out_root = Path(output_dir).resolve() if output_dir is not None else REPO_ROOT
+    ref_dir = data_root / "reference"
+    proc_dir = data_root / "processed"
+    results_dir = out_root / "results"
+    figures_dir = out_root / "figures"
+
+    if not ref_dir.exists() or not proc_dir.exists():
+        raise FileNotFoundError(
+            f"Study data directories not found under {data_root}. "
+            "Pass --data-dir pointing to the repository's data/ directory."
+        )
+
+    results_dir.mkdir(parents=True, exist_ok=True)
+    figures_dir.mkdir(parents=True, exist_ok=True)
 
     smeta = solver_metadata()
     print(f"Solver: {smeta['solver']} {smeta['version']}")
 
-    ref = load_reference_counties()
+    ref = load_reference_counties(data_dir=data_root)
     mcc_series = ref.set_index("fips")["customers_modeled"]
     labels = (ref.set_index("fips")["county"] + ", " + ref.set_index("fips")["state"]).to_dict()
 
-    weeks_2yr = load_weeks(DATA_PROC_DIR / "county_weeks_2023_2025.csv")
-    weeks_6yr = load_weeks(DATA_PROC_DIR / "county_weeks_2019_2025.csv")
-    weeks_6yr_mid = load_weeks(DATA_PROC_DIR / "county_weeks_2019_2025_midnight.csv")
+    path_2yr = proc_dir / "county_weeks_2023_2025.csv"
+    path_6yr = proc_dir / "county_weeks_2019_2025.csv"
+    path_6yr_mid = proc_dir / "county_weeks_2019_2025_midnight.csv"
 
-    # Timing exposure and sensitivity (2-year and 6-year windows)
+    weeks_2yr = load_weeks(path_2yr)
+    weeks_6yr = load_weeks(path_6yr)
+    weeks_6yr_mid = load_weeks(path_6yr_mid)
+
+    # Phase 2: Timing exposure, sensitivity checks, and MCC peak audit
     cycles_2yr = compare_weeks(weeks_2yr)
     state_2yr = state_timing_summary(cycles_2yr, drop_cycle="2024-04")
     counties_2yr = summarize_counties(cycles_2yr, reference=ref)
@@ -77,101 +163,235 @@ def run_all() -> dict:
     focus_6yr = counties_6yr[counties_6yr["above_state"]].copy()
     anchor_6yr = anchor_sensitivity(weeks_6yr, weeks_6yr_mid)
     tests_6yr = nonparametric_timing_tests(counties_6yr)
+    peaks_above_mcc = audit_peaks_above_mcc(weeks_6yr, ref)
 
-    state_2yr.to_csv(RESULTS_DIR / "state_timing_2yr.csv")
-    state_6yr.to_csv(RESULTS_DIR / "state_timing_6yr.csv")
-    counties_2yr.to_csv(RESULTS_DIR / "county_results_2yr.csv")
-    counties_6yr.to_csv(RESULTS_DIR / "county_results_6yr.csv")
-    win72_2yr.to_csv(RESULTS_DIR / "window_72h_2yr.csv")
-    anchor_6yr.to_csv(RESULTS_DIR / "anchor_sensitivity_6yr.csv")
+    state_2yr.to_csv(results_dir / "state_timing_2yr.csv")
+    state_6yr.to_csv(results_dir / "state_timing_6yr.csv")
+    counties_2yr.to_csv(results_dir / "county_results_2yr.csv")
+    counties_6yr.to_csv(results_dir / "county_results_6yr.csv")
+    win72_2yr.to_csv(results_dir / "window_72h_2yr.csv")
+    anchor_6yr.to_csv(results_dir / "anchor_sensitivity_6yr.csv")
+    peaks_above_mcc.to_csv(results_dir / "peak_above_mcc_audit.csv", index=False)
 
-    # FY2025 fixed-list evaluation and sensitivity
-    focus_fips = list(focus_2yr.index)
-    all_tr_2, w1_tr_2, test_2 = split_history(
-        weeks_2yr, focus_fips, train_end=BASELINE_TRAIN_END, test_start=BASELINE_TEST_START
+    # Phase 3A: FY2025 (10-month training history) fixed-list evaluation and sensitivity
+    focus_fips = sorted(focus_2yr.index.tolist())
+    all_fips = sorted(ref["fips"].tolist())
+    sp_short = split_history_with_audit(
+        weeks_2yr, focus_fips, train_end=SHORT_TRAIN_END, test_start=SHORT_TEST_START
     )
+    all_tr_2, w1_tr_2, test_2 = sp_short.all_weeks_train, sp_short.first_train, sp_short.test
     picks_base = choose_primary_lists(all_tr_2, w1_tr_2, k=3)
-    hours_base, scores_base = evaluate_picks(picks_base, test_2)
+    hours_base, scores_base = evaluate_picks(picks_base, test_2, k=3)
+    oracle_2_sel, oracle_2_cov = compute_oracle(test_2, k=3)
+    test_2_no_jul = test_2.drop(index="2025-07")
+    oracle_2_nj_sel, oracle_2_nj_cov = compute_oracle(test_2_no_jul, k=3)
+
+    omit_base = leave_one_test_month_out(picks_base, test_2, k=3)
     shortlists_base = pd.DataFrame(
-        {
-            "rule": list(picks_base.keys()),
-            "counties": [" / ".join(labels[c] for c in ids) for ids in picks_base.values()],
-            "test_ch": [float(hours_base[r].sum()) for r in picks_base],
-            "test_pct": [float(scores_base[r]) for r in picks_base],
-        }
+        [
+            {
+                "rule": r,
+                "selected_fips": "|".join(ids),
+                "counties": " / ".join(labels[c] for c in ids),
+                "train_cycles": sp_short.n_train_used,
+                "test_cycles": sp_short.n_test_scored,
+                "test_ch": float(hours_base[r].sum()),
+                "test_pct": float(scores_base[r]),
+                "excl_2025_07_pct": float(omit_base.loc["2025-07", r]),
+            }
+            for r, ids in picks_base.items()
+        ]
+        + [
+            {
+                "rule": "Ex-post Oracle",
+                "selected_fips": "|".join(oracle_2_sel),
+                "counties": " / ".join(labels[c] for c in oracle_2_sel),
+                "train_cycles": sp_short.n_train_used,
+                "test_cycles": sp_short.n_test_scored,
+                "test_ch": float(test_2[oracle_2_sel].to_numpy().sum()),
+                "test_pct": float(oracle_2_cov),
+                "excl_2025_07_pct": float(oracle_2_nj_cov),
+            }
+        ]
     )
     test_months_base = hours_base.copy()
+    test_months_base["Ex-post Oracle"] = test_2[oracle_2_sel].sum(axis=1)
     test_months_base["eligible_total"] = test_2.sum(axis=1)
-    omit_base = leave_one_test_month_out(picks_base, test_2)
     cap_base = capacity_sweep(all_tr_2, w1_tr_2, test_2, range(1, 6), include_all_rules=False)
 
-    all_tr_29, w1_tr_29, test_29 = split_history(
-        weeks_2yr, list(counties_2yr.index), train_end=BASELINE_TRAIN_END, test_start=BASELINE_TEST_START
+    sp_short_29 = split_history_with_audit(
+        weeks_2yr, all_fips, train_end=SHORT_TRAIN_END, test_start=SHORT_TEST_START
     )
-    picks_29 = choose_primary_lists(all_tr_29, w1_tr_29, k=3)
-    _, scores_29 = evaluate_picks(picks_29, test_29)
+    picks_29 = choose_primary_lists(sp_short_29.all_weeks_train, sp_short_29.first_train, k=3)
+    _, scores_29 = evaluate_picks(picks_29, sp_short_29.test, k=3)
     unscreened_2yr = pd.DataFrame(
         {
             "rule": list(picks_29.keys()),
+            "selected_fips": ["|".join(ids) for ids in picks_29.values()],
             "counties": [" / ".join(labels[c] for c in ids) for ids in picks_29.values()],
-            "train_cycles": len(w1_tr_29),
-            "test_cycles": len(test_29),
+            "train_cycles": sp_short_29.n_train_used,
+            "test_cycles": sp_short_29.n_test_scored,
+            "excluded_test_cycles": ",".join(sp_short_29.excluded_test_cycles),
             "test_pct": [float(scores_29[r]) for r in picks_29],
         }
     )
 
-    shortlists_base.to_csv(RESULTS_DIR / "fy2025_shortlists.csv", index=False)
-    test_months_base.to_csv(RESULTS_DIR / "fy2025_test_months.csv")
-    omit_base.to_csv(RESULTS_DIR / "fy2025_omit_each_month.csv")
-    cap_base.to_csv(RESULTS_DIR / "fy2025_capacity_test.csv")
-    unscreened_2yr.to_csv(RESULTS_DIR / "fy2025_unscreened_29.csv", index=False)
+    shortlists_base.to_csv(results_dir / "fy2025_shortlists.csv", index=False)
+    test_months_base.to_csv(results_dir / "fy2025_test_months.csv")
+    omit_base.to_csv(results_dir / "fy2025_omit_each_month.csv")
+    cap_base.to_csv(results_dir / "fy2025_capacity_test.csv")
+    unscreened_2yr.to_csv(results_dir / "fy2025_unscreened_29.csv", index=False)
 
-    # Five-year expanding rolling backtest (FY2021-FY2025)
-    yearly_abs, _, summary_abs = rolling_multiyear_backtest(
-        weeks_6yr, focus_fips, k=3, normalize_per_1k=None
+    # Phase 3B: Five-year rolling backtest (FY2021-FY2025) across 3 cohorts/objectives
+    roll_abs = rolling_multiyear_backtest(
+        weeks_6yr,
+        focus_fips,
+        k=3,
+        normalize_per_1k=None,
+        cohort_label="screened_15_raw",
+        county_labels=labels,
     )
-    _, _, summary_rate = rolling_multiyear_backtest(
-        weeks_6yr, focus_fips, k=3, normalize_per_1k=mcc_series
+    roll_rate = rolling_multiyear_backtest(
+        weeks_6yr,
+        focus_fips,
+        k=3,
+        normalize_per_1k=mcc_series,
+        cohort_label="screened_15_per1k",
+        county_labels=labels,
     )
-    _, _, summary_all29 = rolling_multiyear_backtest(
-        weeks_6yr, list(ref["fips"]), k=3, normalize_per_1k=None
+    roll_all29 = rolling_multiyear_backtest(
+        weeks_6yr,
+        all_fips,
+        k=3,
+        normalize_per_1k=None,
+        cohort_label="unscreened_29_raw",
+        county_labels=labels,
     )
 
-    yearly_abs.to_csv(RESULTS_DIR / "rolling_5yr_yearly_abs.csv", index=False)
-    summary_abs.to_csv(RESULTS_DIR / "rolling_5yr_summary_abs.csv", index=False)
-    summary_rate.to_csv(RESULTS_DIR / "rolling_5yr_summary_per1k.csv", index=False)
-    summary_all29.to_csv(RESULTS_DIR / "rolling_5yr_summary_unscreened29.csv", index=False)
+    roll_abs.yearly.to_csv(results_dir / "rolling_5yr_yearly_abs.csv", index=False)
+    roll_abs.monthly.to_csv(results_dir / "rolling_5yr_monthly_abs.csv")
+    roll_abs.summary.to_csv(results_dir / "rolling_5yr_summary_abs.csv", index=False)
+    roll_abs.annual_picks.to_csv(results_dir / "rolling_5yr_annual_picks_abs.csv", index=False)
+    roll_abs.fold_audit.to_csv(results_dir / "rolling_5yr_fold_audit_abs.csv", index=False)
 
-    # Monthly ML and Online Hedge
+    roll_rate.yearly.to_csv(results_dir / "rolling_5yr_yearly_per1k.csv", index=False)
+    roll_rate.summary.to_csv(results_dir / "rolling_5yr_summary_per1k.csv", index=False)
+    roll_rate.annual_picks.to_csv(results_dir / "rolling_5yr_annual_picks_per1k.csv", index=False)
+
+    roll_all29.yearly.to_csv(results_dir / "rolling_5yr_yearly_unscreened29.csv", index=False)
+    roll_all29.summary.to_csv(results_dir / "rolling_5yr_summary_unscreened29.csv", index=False)
+    roll_all29.annual_picks.to_csv(results_dir / "rolling_5yr_annual_picks_unscreened29.csv", index=False)
+    roll_all29.fold_audit.to_csv(results_dir / "rolling_5yr_fold_audit_unscreened29.csv", index=False)
+
+    full_ledger = pd.concat(
+        [roll_abs.decision_ledger, roll_rate.decision_ledger, roll_all29.decision_ledger],
+        ignore_index=True,
+    )
+    full_ledger.to_csv(results_dir / "rolling_5yr_decision_ledger.csv", index=False)
+
+    # Phase 3C: Paired month-deletion sensitivity, cross-week controls, normalization cross-eval, common calendar
+    paired_del = paired_month_deletion_sensitivity(weeks_6yr, focus_fips, k=3)
+    paired_del["delete_test"].to_csv(results_dir / "paired_delete_test.csv", index=False)
+    paired_del["delete_train"].to_csv(results_dir / "paired_delete_train.csv", index=False)
+    paired_del["delete_both"].to_csv(results_dir / "paired_delete_both.csv", index=False)
+
+    w1_controls, matrix_4x4 = cross_week_prediction_matrix(
+        weeks_6yr, focus_fips, mcc_series, k=3, county_labels=labels
+    )
+    w1_controls.to_csv(results_dir / "cross_week_controls_w1.csv", index=False)
+    matrix_4x4.to_csv(results_dir / "cross_week_matrix_4x4.csv", index=False)
+
+    norm_cross, norm_cross_annual = normalization_cross_evaluation(
+        weeks_6yr, focus_fips, mcc_series, k=3, county_labels=labels
+    )
+    norm_cross.to_csv(results_dir / "normalization_cross_eval.csv", index=False)
+    norm_cross_annual.to_csv(results_dir / "normalization_cross_eval_annual.csv", index=False)
+
+    common_cal = common_calendar_screening_comparison(weeks_6yr, focus_fips, all_fips, k=3)
+    common_cal.to_csv(results_dir / "common_calendar_screening.csv", index=False)
+
+    # Phase 4: Monthly ML (2-yr short & 59-scored expanding) and Online Hedge
     ml_fy25_monthly, ml_fy25_summary = run_fy2025_monthly_ml(
         weeks_2yr, focus_fips, w1_tr_2.index, test_2, k=3
     )
-    _, ml_60m_summary, hedge_weights = run_expanding_ml_and_online_learning(
+    ml_exp = run_expanding_ml_and_online_learning(
         weeks_6yr, focus_fips, eval_start="2020-10", eval_end="2025-09", k=3, eta=2.0
     )
 
-    ml_fy25_monthly.to_csv(RESULTS_DIR / "fy2025_monthly_ml.csv")
-    ml_fy25_summary.to_csv(RESULTS_DIR / "fy2025_monthly_ml_summary.csv", index=False)
-    ml_60m_summary.to_csv(RESULTS_DIR / "expanding_60m_ml_online_summary.csv", index=False)
-    hedge_weights.to_csv(RESULTS_DIR / "hedge_online_weights.csv")
+    ml_fy25_monthly.to_csv(results_dir / "fy2025_monthly_ml.csv")
+    ml_fy25_summary.to_csv(results_dir / "fy2025_monthly_ml_summary.csv", index=False)
+    ml_exp.monthly.to_csv(results_dir / "expanding_ml_online_monthly.csv")
+    ml_exp.summary.to_csv(results_dir / "expanding_ml_online_summary.csv", index=False)
+    ml_exp.decision_ledger.to_csv(results_dir / "expanding_ml_online_ledger.csv", index=False)
+    ml_exp.county_scores.to_csv(results_dir / "expanding_ml_county_scores.csv", index=False)
+    ml_exp.tie_sensitivity.to_csv(results_dir / "ml_tie_sensitivity.csv", index=False)
+    ml_exp.hedge_weights.to_csv(results_dir / "hedge_online_weights.csv")
 
-    # Three figures
-    plot_county_timing(focus_2yr, focus_6yr, FIGURES_DIR / "county_timing.png")
+    # Figures (4 clean graphics with 100% programmatic annotations)
+    abs_map = roll_abs.summary.set_index("rule")["pooled_coverage_pct"]
+    baseline_diff_pp = float(abs_map["First week only"] - abs_map["All four weeks"])
+
+    plot_county_timing(focus_2yr, focus_6yr, figures_dir / "county_timing.png")
     plot_decision_comparison(
-        scores_base, omit_base.loc["2025-07"], cap_base, FIGURES_DIR / "decision_comparison.png"
+        scores_base, omit_base.loc["2025-07"], cap_base, figures_dir / "decision_comparison.png"
     )
-    plot_rolling_validation(
-        summary_abs, summary_rate, ml_60m_summary, FIGURES_DIR / "rolling_validation.png"
+    plot_month_sensitivity(
+        paired_del["delete_test"],
+        paired_del["delete_train"],
+        baseline_diff_pp,
+        figures_dir / "month_sensitivity.png",
+    )
+    plot_ml_and_cross_week(
+        w1_controls, ml_exp.summary, ml_exp.tie_sensitivity, figures_dir / "ml_and_cross_week.png"
     )
 
-    _, oracle_2_cov = compute_oracle(test_2, k=3)
+    # Storm-week audit metadata if present in data/reference/
+    storm_audit_path = ref_dir / "storm_week_slot_audit.csv"
+    storm_audit_records = (
+        records_for_json(pd.read_csv(storm_audit_path, dtype={"fips": str}).head(10))
+        if storm_audit_path.exists()
+        else []
+    )
+
+    input_files = [
+        ref_dir / "county_food_insecurity.csv",
+        ref_dir / "eagle_i_coverage_nh_ri_vt.csv",
+        ref_dir / "eagle_i_dqi_fema1.csv",
+        path_2yr,
+        path_6yr,
+        path_6yr_mid,
+    ]
+    input_sha256 = {
+        p.name: _sha256(p) for p in input_files if p.exists()
+    }
+
     summary = {
+        "provenance": {
+            "git_commit": _git_revision(),
+            "python_version": platform.python_version(),
+            "packages": {
+                "gurobipy": smeta["version"],
+                "pandas": pd.__version__,
+                "numpy": np.__version__,
+                "scipy": scipy.__version__,
+                "scikit_learn": sklearn.__version__,
+                "matplotlib": matplotlib.__version__,
+            },
+            "study_tz": STUDY_TZ,
+            "default_anchor_hour": DEFAULT_ANCHOR_HOUR,
+            "ml_random_seeds": {"fy2025_tree": 0, "expanding_ml": 42},
+            "input_sha256": input_sha256,
+        },
         "solver": smeta,
         "panel_2yr": {
             "county_weeks": int(len(weeks_2yr)),
-            "numeric_snapshots": int(weeks_2yr["week_n"].sum()),
+            "numeric_snapshots_full_panel": int(weeks_2yr["week_n"].sum()),
+            "numeric_snapshots_matched4": int(weeks_2yr.loc[weeks_2yr["matched4"], "week_n"].sum()),
             "blank_rows": int(weeks_2yr["blank_rows"].sum()),
             "matched4_cycles": int(len(cycles_2yr)),
+            "single_reading_matched_weeks": int(
+                ((weeks_2yr["matched4"]) & (weeks_2yr["week_n"] == 1)).sum()
+            ),
             "above_state_counties": int(len(focus_2yr)),
             "above_25_all_cycles": int((focus_2yr["share_pct"] > 25.0).sum()),
             "above_25_loo_min": int((focus_2yr["lowest_pct"] > 25.0).sum()),
@@ -179,40 +399,102 @@ def run_all() -> dict:
         },
         "panel_6yr": {
             "county_weeks": int(len(weeks_6yr)),
-            "numeric_snapshots": int(weeks_6yr["week_n"].sum()),
+            "numeric_snapshots_full_panel": int(weeks_6yr["week_n"].sum()),
+            "numeric_snapshots_matched4": int(weeks_6yr.loc[weeks_6yr["matched4"], "week_n"].sum()),
             "blank_rows": int(weeks_6yr["blank_rows"].sum()),
             "matched4_cycles": int(len(cycles_6yr)),
+            "single_reading_matched_weeks": int(
+                ((weeks_6yr["matched4"]) & (weeks_6yr["week_n"] == 1)).sum()
+            ),
+            "peaks_above_2022_mcc": int(len(peaks_above_mcc)),
             "above_25_all_cycles": int((focus_6yr["share_pct"] > 25.0).sum()),
             "above_25_loo_min": int((focus_6yr["lowest_pct"] > 25.0).sum()),
+            "anchor_identical_cycle_set": bool(anchor_6yr["identical_cycle_set"].all()),
+            "anchor_max_abs_shift_pp": float(anchor_6yr["diff_share_pp"].abs().max()),
             "nonparametric_tests": tests_6yr,
         },
-        "fy2025_or": {
+        "fy2025_10m_train_or": {
+            "train_cycles": sp_short.n_train_used,
+            "test_cycles": sp_short.n_test_scored,
+            "denominator_total_ch": sp_short.denominator_total,
             **{r: round(float(scores_base[r]), 4) for r in scores_base.index},
             "Ex-post Oracle": round(float(oracle_2_cov), 4),
         },
-        "fy2025_excl_jul2025": {
-            r: round(float(omit_base.loc["2025-07", r]), 4) for r in scores_base.index
+        "fy2025_10m_train_excl_jul2025": {
+            **{r: round(float(omit_base.loc["2025-07", r]), 4) for r in scores_base.index},
+            "Ex-post Oracle": round(float(oracle_2_nj_cov), 4),
+            "Ex-post Oracle_same_trio": sorted(oracle_2_sel) == sorted(oracle_2_nj_sel),
         },
-        "fy2025_ml": {
-            row["method"]: round(float(row["test_pct"]), 4)
-            for _, row in ml_fy25_summary.iterrows()
+        "fy2025_10m_train_ml": records_for_json(ml_fy25_summary),
+        "rolling_5yr_abs": records_for_json(roll_abs.summary),
+        "rolling_5yr_per1k": records_for_json(roll_rate.summary),
+        "rolling_5yr_unscreened29": records_for_json(roll_all29.summary),
+        "paired_month_deletion": {
+            mode: {
+                "n_runs": int(len(df)),
+                "n_reversals": int(df["reversal"].sum()),
+                "min_diff_pp": round(float(df["diff_w1_minus_all4_pp"].min()), 4),
+                "max_diff_pp": round(float(df["diff_w1_minus_all4_pp"].max()), 4),
+                "reversal_cycles": df.loc[df["reversal"], "cycle_removed"].tolist(),
+            }
+            for mode, df in paired_del.items()
         },
-        "rolling_5yr_abs_top4": summary_abs.head(4).to_dict(orient="records"),
-        "rolling_5yr_per1k_top4": summary_rate.head(4).to_dict(orient="records"),
-        "expanding_60m_ml_online_top5": ml_60m_summary.head(5).to_dict(orient="records"),
+        "cross_week_controls_w1": records_for_json(w1_controls),
+        "cross_week_matrix_4x4": records_for_json(matrix_4x4),
+        "normalization_cross_eval": records_for_json(norm_cross),
+        "common_calendar_screening": records_for_json(common_cal),
+        "expanding_ml_online": records_for_json(ml_exp.summary),
+        "ml_tie_sensitivity": records_for_json(ml_exp.tie_sensitivity),
+        "storm_week_slot_audit": storm_audit_records,
     }
-    (RESULTS_DIR / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
-    print(f"Done. Wrote {len(list(RESULTS_DIR.glob('*')))} files to {RESULTS_DIR} and 3 figures to {FIGURES_DIR}.")
-    return summary
+
+    sanitized = _sanitize_for_json(summary)
+    payload = json.dumps(sanitized, indent=2, allow_nan=False) + "\n"
+    (results_dir / "summary.json").write_text(payload, encoding="utf-8")
+    print(
+        f"Done. Wrote {len(list(results_dir.glob('*')))} files to {results_dir} "
+        f"and {len(list(figures_dir.glob('*.png')))} figures to {figures_dir}."
+    )
+    return sanitized
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="SNAP Issuance & Power Outage Preparedness CLI")
+    parser = argparse.ArgumentParser(
+        description="SNAP Issuance Timing & Power Outage Preparedness CLI"
+    )
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("run-all", help="Execute full study and generate all tables and figures")
+
+    p_run = sub.add_parser("run-all", help="Execute full study and write tables and figures")
+    p_run.add_argument(
+        "--data-dir",
+        type=Path,
+        default=None,
+        help="Path to data/ directory containing reference/ and processed/ CSVs (defaults to repo checkout)",
+    )
+    p_run.add_argument(
+        "--output-dir",
+        type=Path,
+        default=None,
+        help="Target directory where results/ and figures/ will be written (defaults to repo checkout)",
+    )
+
+    p_ref = sub.add_parser(
+        "rebuild-reference",
+        help="Download and verify CHR, MCC, coverage_history, and DQI reference tables",
+    )
+    p_ref.add_argument(
+        "--data-dir",
+        type=Path,
+        default=DATA_DIR,
+        help="Target data/ directory (writes into <data-dir>/reference/)",
+    )
+
     args = parser.parse_args()
     if args.cmd == "run-all":
-        run_all()
+        run_all(data_dir=args.data_dir, output_dir=args.output_dir)
+    elif args.cmd == "rebuild-reference":
+        digests = rebuild_reference_tables(args.data_dir / "reference")
+        print("Rebuilt reference tables:", json.dumps(digests, indent=2, sort_keys=True))
 
 
 if __name__ == "__main__":

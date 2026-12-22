@@ -1,10 +1,11 @@
-"""Canonical constants, data provenance manifests, and study configuration."""
+"""Canonical constants, Figshare v4 manifest, and study configuration."""
 
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DATA_REF_DIR = REPO_ROOT / "data" / "reference"
-DATA_PROC_DIR = REPO_ROOT / "data" / "processed"
+DATA_DIR = REPO_ROOT / "data"
+DATA_REF_DIR = DATA_DIR / "reference"
+DATA_PROC_DIR = DATA_DIR / "processed"
 RESULTS_DIR = REPO_ROOT / "results"
 FIGURES_DIR = REPO_ROOT / "figures"
 
@@ -19,19 +20,23 @@ EAGLE_I_V4_MANIFEST: dict[int, tuple[int, str, str]] = {
     2025: (62164877, "cd2feb1282a42fb048cb6885398bc1cc", "customers_out"),
 }
 
-MCC_URL = "https://ndownloader.figshare.com/files/42547708"
-MCC_MD5 = "7e30d47d44cae46b3342cdabf7c84b7f"
+# Supplementary ORNL EAGLE-I v4 files: name -> (figshare_file_id, md5)
+EAGLE_I_SUPP_MANIFEST: dict[str, tuple[int, str]] = {
+    "MCC.csv": (42547708, "7e30d47d44cae46b3342cdabf7c84b7f"),
+    "coverage_history.csv": (42547714, "33ef0c8549a95bcc1ef52b61c2463271"),
+    "DQI.csv": (42547705, "fca42544e0c3ee4a191985d1c6c19bc4"),
+}
 
 FOOD_URL = (
     "https://www.countyhealthrankings.org/sites/default/files/media/document/"
     "analytic_supplement_20260325%5B1%5D.csv"
 )
 
-# Single-day SNAP issuance schedule in New England (Eastern Time)
+# Regular monthly SNAP issuance schedule (single statewide date per state)
 SNAP_ISSUE_DAY: dict[str, int] = {"NH": 5, "RI": 1, "VT": 1}
 STATE_FIPS_PREFIX: dict[str, str] = {"NH": "33", "RI": "44", "VT": "50"}
 STUDY_TZ = "America/New_York"
-DEFAULT_ANCHOR_HOUR = 6  # 6:00 a.m. Eastern (NH DHHS Form 800a)
+DEFAULT_ANCHOR_HOUR = 6  # 6:00 a.m. Eastern (common study clock)
 
 # USDA FY 2022 Table B.16: 7-day redemption shares (motivating context only)
 USDA_7DAY_REDEMPTION_PCT: dict[str, float] = {
@@ -41,17 +46,22 @@ USDA_7DAY_REDEMPTION_PCT: dict[str, float] = {
     "US": 56.3,
 }
 
-# Two-year chronological study window (Oct 2023 - Sep 2025)
-BASELINE_START_CYCLE = "2023-10"
-BASELINE_END_CYCLE = "2025-09"
-BASELINE_TRAIN_END = "2024-08"  # Excludes 2023-10 (Essex VT missing) and 2024-09 (buffer)
-BASELINE_TEST_START = "2024-10"
+# Two-year chronological study window (Oct 2023 - Sep 2025; post-COVID emergency allotments)
+SHORT_START_CYCLE = "2023-10"
+SHORT_END_CYCLE = "2025-09"
+SHORT_TRAIN_END = "2024-08"  # Excludes 2023-10 (Essex VT missing) and 2024-09 (buffer)
+SHORT_TEST_START = "2024-10"
 
-# Six-year longitudinal study window (NH/RI/VT all >=87% EAGLE-I coverage from 2019)
+# Backward-compatible aliases
+BASELINE_START_CYCLE = SHORT_START_CYCLE
+BASELINE_END_CYCLE = SHORT_END_CYCLE
+BASELINE_TRAIN_END = SHORT_TRAIN_END
+BASELINE_TEST_START = SHORT_TEST_START
+
+# Six-year longitudinal study window (Oct 2019 - Sep 2025)
 EXTENDED_START_CYCLE = "2019-10"
 EXTENDED_END_CYCLE = "2025-09"
 
-# Visual palette
 PALETTE = {
     "navy": "#183452",
     "teal": "#00796B",

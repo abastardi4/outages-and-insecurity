@@ -1,4 +1,5 @@
-rule,counties,test_ch,test_pct
-All four weeks,"Carroll, NH / Providence, RI / Strafford, NH",443804.0,61.35516551091056
-First week only,"Carroll, NH / Belknap, NH / Strafford, NH",302306.25,41.79333670659279
-Omit largest month,"Carroll, NH / Grafton, NH / Providence, RI",422135.5,58.359531393432654
+rule,selected_fips,counties,train_cycles,test_cycles,test_ch,test_pct,excl_2025_07_pct
+All four weeks,33003|44007|33017,"Carroll, NH / Providence, RI / Strafford, NH",10,12,443804.0,61.35516551091056,49.10354237620515
+First week only,33003|33001|33017,"Carroll, NH / Belknap, NH / Strafford, NH",10,12,302306.25,41.79333670659279,57.73274687073152
+Omit largest month,33003|33009|44007,"Carroll, NH / Grafton, NH / Providence, RI",10,12,422135.5,58.359531393432654,44.83222410540366
+Ex-post Oracle,44007|33003|33001,"Providence, RI / Carroll, NH / Belknap, NH",10,12,503475.0,69.60458210292312,60.64802852314294

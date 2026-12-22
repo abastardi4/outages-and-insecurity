@@ -1,4 +1,4 @@
-rule,counties,train_cycles,test_cycles,test_pct
-All four weeks,"Rockingham, NH / Carroll, NH / Providence, RI",6,10,37.065927729079554
-First week only,"Carroll, NH / Rockingham, NH / Belknap, NH",6,10,24.972384893300948
-Omit largest month,"Rockingham, NH / Providence, RI / Washington, VT",6,10,29.23775787603121
+rule,selected_fips,counties,train_cycles,test_cycles,excluded_test_cycles,test_pct
+All four weeks,33015|33003|44007,"Rockingham, NH / Carroll, NH / Providence, RI",6,10,"2025-01,2025-04",37.065927729079554
+First week only,33003|33015|33001,"Carroll, NH / Rockingham, NH / Belknap, NH",6,10,"2025-01,2025-04",24.972384893300948
+Omit largest month,33015|44007|50023,"Rockingham, NH / Providence, RI / Washington, VT",6,10,"2025-01,2025-04",29.23775787603121

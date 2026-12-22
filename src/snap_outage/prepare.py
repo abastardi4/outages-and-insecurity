@@ -1,17 +1,12 @@
-"""Reproducible data preparation pipeline for EAGLE-I + County Health Rankings.
+"""Data preparation pipeline for EAGLE-I v4, County Health Rankings, and ORNL supplements.
 
-Supports two ingestion modes:
-1. --stream: Streams annual EAGLE-I v4 CSVs directly from Figshare over HTTPS,
-   verifies every published Figshare MD5 checksum on the fly, filters NH/RI/VT
-   rows in memory, and avoids storing multi-GB raw CSV files on disk.
-2. --local-dir: Reads locally downloaded annual EAGLE-I CSVs (2019.csv..2025.csv)
-   and verifies Figshare MD5 checksums before aggregating.
-
-All weekly windows follow the exact 28-day SNAP-relative clock:
-- Cycle starts at `anchor` a.m. Eastern on the state's regular issuance day
-  (5th for NH, 1st for RI and VT).
-- Each week is exactly 168 elapsed UTC hours (DST-safe).
-- Unreported timestamps are NEVER imputed as zero.
+Supports:
+1. --rebuild-reference: Downloads and checksum-verifies ORNL MCC.csv, coverage_history.csv,
+   DQI.csv, and March 2026 County Health Rankings food insecurity data into data/reference/.
+2. --stream: Streams annual EAGLE-I v4 CSVs directly from Figshare over HTTPS (requires
+   curl), verifies every published MD5 checksum on the fly, and writes compact NH/RI/VT
+   county-week panels without retaining multi-GB raw CSVs.
+3. --local-dir / --cached-gz-dir: Rebuilds panels from local raw or filtered files.
 """
 
 from __future__ import annotations
@@ -21,24 +16,26 @@ import concurrent.futures
 import csv
 import gzip
 import hashlib
+import json
 import subprocess
 from pathlib import Path
 from typing import Iterable
 
+import numpy as np
 import pandas as pd
 
 from snap_outage.config import (
-    BASELINE_END_CYCLE,
-    BASELINE_START_CYCLE,
+    DATA_DIR,
     DATA_PROC_DIR,
     DATA_REF_DIR,
     DEFAULT_ANCHOR_HOUR,
+    EAGLE_I_SUPP_MANIFEST,
     EAGLE_I_V4_MANIFEST,
     EXTENDED_END_CYCLE,
     EXTENDED_START_CYCLE,
     FOOD_URL,
-    MCC_MD5,
-    MCC_URL,
+    SHORT_END_CYCLE,
+    SHORT_START_CYCLE,
     SNAP_ISSUE_DAY,
     STUDY_TZ,
 )
@@ -47,20 +44,49 @@ KEYS = ["fips", "cycle", "week"]
 TARGET_PREFIXES = ("33", "44", "50")
 
 
-def _md5_file(path: Path) -> str:
-    digest = hashlib.md5()
+def _file_digest(path: Path, algo: str = "md5") -> str:
+    h = hashlib.new(algo)
     with path.open("rb") as fh:
         for block in iter(lambda: fh.read(2**20), b""):
-            digest.update(block)
-    return digest.hexdigest()
+            h.update(block)
+    return h.hexdigest()
 
 
-def load_reference_counties(ref_path: Path | None = None) -> pd.DataFrame:
-    """Load the 29 NH/RI/VT counties with CHR 2023 food insecurity and ORNL MCC."""
-    path = ref_path or (DATA_REF_DIR / "county_food_insecurity.csv")
+def _download_with_curl(url: str, dest: Path, label: str) -> None:
+    """Download a public file atomically via curl with clear failure diagnostics."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_suffix(dest.suffix + ".part")
+    proc = subprocess.run(
+        ["curl", "-fsSL", "--retry", "3", "-o", str(part), url],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        part.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"Download failed for {label} ({url}): exit={proc.returncode}, stderr={proc.stderr.strip()}"
+        )
+    part.replace(dest)
+
+
+def load_reference_counties(
+    ref_path: Path | None = None, data_dir: Path | None = None
+) -> pd.DataFrame:
+    """Load the 29 NH/RI/VT counties with CHR 2023 food insecurity and 2022 ORNL MCC."""
+    if ref_path is not None:
+        path = ref_path
+    else:
+        base = data_dir if data_dir is not None else DATA_DIR
+        path = base / "reference" / "county_food_insecurity.csv"
+    if not path.exists():
+        raise FileNotFoundError(
+            f"County reference table not found at {path}. "
+            "Pass --data-dir pointing to the repository data/ directory."
+        )
     df = pd.read_csv(path, dtype={"fips": str})
     df["fips"] = df["fips"].str.zfill(5)
-    assert len(df) == 29 and df["fips"].nunique() == 29
+    if len(df) != 29 or df["fips"].nunique() != 29:
+        raise ValueError(f"Expected 29 unique county rows in {path}, found {len(df)}")
     return df
 
 
@@ -87,8 +113,8 @@ def build_reference_from_raw(food_csv: Path, mcc_csv: Path) -> pd.DataFrame:
         ["fips", "customers_modeled"]
     ]
     merged = food.merge(mcc, on="fips", how="left", validate="one_to_one")
-    assert len(merged) == 29 and merged["food_pct"].notna().all()
-    assert merged["customers_modeled"].notna().all()
+    if len(merged) != 29 or merged["food_pct"].isna().any() or merged["customers_modeled"].isna().any():
+        raise ValueError("Incomplete reference merge between CHR food insecurity and MCC.csv")
     cols = [
         "fips",
         "state",
@@ -102,8 +128,56 @@ def build_reference_from_raw(food_csv: Path, mcc_csv: Path) -> pd.DataFrame:
     return merged[cols].sort_values("fips").reset_index(drop=True)
 
 
+def rebuild_reference_tables(ref_dir: Path | None = None) -> dict[str, str]:
+    """Download and verify CHR, MCC, coverage_history, and DQI into data/reference/."""
+    target_ref = ref_dir or DATA_REF_DIR
+    target_ref.mkdir(parents=True, exist_ok=True)
+    tmp = target_ref / "_raw_tmp"
+    tmp.mkdir(parents=True, exist_ok=True)
+
+    digests: dict[str, str] = {}
+    try:
+        for fname, (fid, expected_md5) in EAGLE_I_SUPP_MANIFEST.items():
+            url = f"https://ndownloader.figshare.com/files/{fid}"
+            dest = tmp / fname
+            _download_with_curl(url, dest, fname)
+            actual_md5 = _file_digest(dest, "md5")
+            if actual_md5 != expected_md5:
+                raise ValueError(
+                    f"MD5 mismatch for {fname}: got {actual_md5}, expected {expected_md5}"
+                )
+            digests[fname] = actual_md5
+
+        food_raw = tmp / "food_full.csv"
+        _download_with_curl(FOOD_URL, food_raw, "CHR March 2026 supplement")
+        digests["food_full.csv_sha256"] = _file_digest(food_raw, "sha256")
+
+        county_df = build_reference_from_raw(food_raw, tmp / "MCC.csv")
+        county_df.to_csv(target_ref / "county_food_insecurity.csv", index=False)
+
+        cov = pd.read_csv(tmp / "coverage_history.csv")
+        cov[cov["state"].isin(["NH", "RI", "VT"])].to_csv(
+            target_ref / "eagle_i_coverage_nh_ri_vt.csv", index=False
+        )
+
+        dqi = pd.read_csv(tmp / "DQI.csv")
+        dqi[dqi["fema"] == 1].to_csv(target_ref / "eagle_i_dqi_fema1.csv", index=False)
+
+        (target_ref / "reference_provenance.json").write_text(
+            json.dumps(digests, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+    finally:
+        for f in tmp.glob("*"):
+            f.unlink(missing_ok=True)
+        tmp.rmdir()
+
+    return digests
+
+
 def stream_extract_eagle_year(year: int, out_dir: Path) -> Path:
-    """Stream one EAGLE-I v4 CSV from Figshare, verify MD5, and save NH/RI/VT gzip."""
+    """Stream one EAGLE-I v4 CSV from Figshare via curl, verify MD5, save NH/RI/VT gzip."""
+    if year not in EAGLE_I_V4_MANIFEST:
+        raise ValueError(f"Unsupported EAGLE-I year {year}; valid years: {sorted(EAGLE_I_V4_MANIFEST)}")
     fid, expected_md5, out_col = EAGLE_I_V4_MANIFEST[year]
     url = f"https://ndownloader.figshare.com/files/{fid}"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -111,57 +185,70 @@ def stream_extract_eagle_year(year: int, out_dir: Path) -> Path:
     part = dest.with_suffix(".gz.part")
 
     proc = subprocess.Popen(
-        ["curl", "-sL", "--retry", "3", url],
+        ["curl", "-fsSL", "--retry", "3", url],
         stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
     )
-    assert proc.stdout is not None
+    if proc.stdout is None:
+        raise RuntimeError(f"Failed to open stdout stream for EAGLE-I {year} ({url})")
     md5 = hashlib.md5()
     kept = 0
-    with gzip.open(part, "wt", encoding="utf-8", newline="") as gz:
-        writer = csv.writer(gz)
-        writer.writerow(["fips", "out", "run_start_time"])
-        header_line = proc.stdout.readline()
-        md5.update(header_line)
-        cols = [
-            c.strip().lstrip("\ufeff")
-            for c in header_line.decode("utf-8").split(",")
-        ]
-        i_fips = cols.index("fips_code")
-        i_out = cols.index(out_col)
-        i_time = cols.index("run_start_time")
+    try:
+        with gzip.open(part, "wt", encoding="utf-8", newline="") as gz:
+            writer = csv.writer(gz)
+            writer.writerow(["fips", "out", "run_start_time"])
+            header_line = proc.stdout.readline()
+            if not header_line:
+                raise RuntimeError(f"Empty response streaming EAGLE-I {year} ({url})")
+            md5.update(header_line)
+            cols = [
+                c.strip().lstrip("\ufeff")
+                for c in header_line.decode("utf-8").split(",")
+            ]
+            i_fips = cols.index("fips_code")
+            i_out = cols.index(out_col)
+            i_time = cols.index("run_start_time")
 
-        buf = b""
-        while True:
-            chunk = proc.stdout.read(2**20)
-            if not chunk:
-                break
-            md5.update(chunk)
-            buf += chunk
-            lines = buf.split(b"\n")
-            buf = lines.pop()
-            for raw_line in lines:
-                if raw_line and raw_line[:2] in (b"33", b"44", b"50"):
-                    parts = raw_line.rstrip(b"\r").decode("utf-8").split(",")
-                    fips = parts[i_fips]
-                    if len(fips) == 5 and fips[:2] in TARGET_PREFIXES:
-                        writer.writerow([fips, parts[i_out], parts[i_time]])
-                        kept += 1
-        if buf and buf[:2] in (b"33", b"44", b"50"):
-            parts = buf.rstrip(b"\r").decode("utf-8").split(",")
-            fips = parts[i_fips]
-            if len(fips) == 5 and fips[:2] in TARGET_PREFIXES:
-                writer.writerow([fips, parts[i_out], parts[i_time]])
-                kept += 1
+            buf = b""
+            while True:
+                chunk = proc.stdout.read(2**20)
+                if not chunk:
+                    break
+                md5.update(chunk)
+                buf += chunk
+                lines = buf.split(b"\n")
+                buf = lines.pop()
+                for raw_line in lines:
+                    if raw_line and raw_line[:2] in (b"33", b"44", b"50"):
+                        parts = raw_line.rstrip(b"\r").decode("utf-8").split(",")
+                        fips = parts[i_fips]
+                        if len(fips) == 5 and fips[:2] in TARGET_PREFIXES:
+                            writer.writerow([fips, parts[i_out], parts[i_time]])
+                            kept += 1
+            if buf and buf[:2] in (b"33", b"44", b"50"):
+                parts = buf.rstrip(b"\r").decode("utf-8").split(",")
+                fips = parts[i_fips]
+                if len(fips) == 5 and fips[:2] in TARGET_PREFIXES:
+                    writer.writerow([fips, parts[i_out], parts[i_time]])
+                    kept += 1
+    except Exception:
+        proc.kill()
+        proc.wait()
+        part.unlink(missing_ok=True)
+        raise
 
+    stderr_txt = proc.stderr.read().decode("utf-8", errors="replace").strip() if proc.stderr else ""
     rc = proc.wait()
     if rc != 0:
         part.unlink(missing_ok=True)
-        raise RuntimeError(f"curl failed for EAGLE-I {year} with exit code {rc}")
+        raise RuntimeError(
+            f"Streaming download failed for EAGLE-I {year} ({url}): exit={rc}, stderr={stderr_txt}"
+        )
     actual_md5 = md5.hexdigest()
     if actual_md5 != expected_md5:
         part.unlink(missing_ok=True)
         raise ValueError(
-            f"MD5 mismatch for {year}: got {actual_md5}, expected {expected_md5}"
+            f"MD5 mismatch for EAGLE-I {year} ({url}): got {actual_md5}, expected {expected_md5}"
         )
     part.replace(dest)
     print(f"Verified EAGLE-I {year} (MD5={actual_md5}): kept {kept:,} rows -> {dest.name}")
@@ -177,7 +264,9 @@ def read_local_eagle_csvs(local_dir: Path, years: Iterable[int], fips_set: set[s
         if not path.exists():
             alt = local_dir / f"eaglei_outages_{year}.csv"
             path = alt if alt.exists() else path
-        actual_md5 = _md5_file(path)
+        if not path.exists():
+            raise FileNotFoundError(f"Missing EAGLE-I CSV for {year} in {local_dir}")
+        actual_md5 = _file_digest(path, "md5")
         if actual_md5 != expected_md5:
             raise ValueError(
                 f"MD5 mismatch for {path.name}: got {actual_md5}, expected {expected_md5}"
@@ -199,24 +288,123 @@ def read_cached_gz(gz_dir: Path, years: Iterable[int]) -> pd.DataFrame:
     frames = []
     for year in years:
         path = gz_dir / f"nh_ri_vt_{year}.csv.gz"
+        if not path.exists():
+            raise FileNotFoundError(f"Missing filtered extract {path}")
         frames.append(pd.read_csv(path, dtype={"fips": str}))
     return pd.concat(frames, ignore_index=True)
+
+
+def audit_influential_storm_weeks(
+    records: pd.DataFrame,
+    panel: pd.DataFrame,
+    top_n: int = 15,
+    anchor: int = DEFAULT_ANCHOR_HOUR,
+) -> pd.DataFrame:
+    """Compute quarter-hour slot completeness and repeated-peak diagnostics for top W1 storm weeks."""
+    w1_all = panel[panel["week"] == 1].dropna(subset=["week_ch"])
+    top_w1 = w1_all.nlargest(top_n, "week_ch")
+    # Always include Providence July 2025 (focal FY2025 reversal storm) alongside top_n events
+    focal = w1_all[(w1_all["fips"] == "44007") & (w1_all["cycle"] == "2025-07")]
+    w1 = (
+        pd.concat([top_w1, focal], ignore_index=True)
+        .drop_duplicates(subset=["fips", "cycle"])
+        .sort_values("week_ch", ascending=False)
+    )
+    raw = records.copy()
+    raw["fips"] = raw["fips"].astype(str).str.zfill(5)
+    raw["ts"] = pd.to_datetime(raw["run_start_time"], utc=True).dt.floor("15min")
+    raw["out"] = pd.to_numeric(raw["out"], errors="coerce")
+
+    rows = []
+    for rec in w1.itertuples():
+        start = pd.Timestamp(rec.start_utc)
+        slots = pd.date_range(start, periods=672, freq="15min", tz="UTC")
+        sub = raw[(raw["fips"] == rec.fips) & (raw["ts"] >= start) & (raw["ts"] < start + pd.Timedelta(hours=168))]
+        s = sub.set_index("ts")["out"].sort_index()
+        z = s.reindex(slots)
+        in_index = slots.isin(s.index)
+        absent_mask = ~in_index
+        blank_mask = in_index & z.isna()
+        numeric_mask = z.notna()
+        peak_val = float(z.max()) if numeric_mask.any() else np.nan
+        peak_mask = numeric_mask & (z == peak_val)
+
+        def _longest_run(mask_arr: np.ndarray) -> int:
+            best = cur = 0
+            for v in mask_arr:
+                if v:
+                    cur += 1
+                    if cur > best:
+                        best = cur
+                else:
+                    cur = 0
+            return best
+
+        # Identify readings immediately bracketing the longest absent and blank runs
+        def _bracket_values(mask_arr: np.ndarray) -> tuple[float, float]:
+            best_len = best_s = best_e = 0
+            cur_len = cur_s = 0
+            for idx, v in enumerate(mask_arr):
+                if v:
+                    if cur_len == 0:
+                        cur_s = idx
+                    cur_len += 1
+                    if cur_len > best_len:
+                        best_len, best_s, best_e = cur_len, cur_s, idx
+                else:
+                    cur_len = 0
+            if best_len == 0:
+                return np.nan, np.nan
+            before = z.iloc[:best_s].dropna()
+            after = z.iloc[best_e + 1 :].dropna()
+            return (
+                float(before.iloc[-1]) if len(before) else np.nan,
+                float(after.iloc[0]) if len(after) else np.nan,
+            )
+
+        abs_arr = np.asarray(absent_mask, dtype=bool)
+        blk_arr = np.asarray(blank_mask, dtype=bool)
+        pk_arr = np.asarray(peak_mask, dtype=bool)
+        abs_before, abs_after = _bracket_values(abs_arr)
+        blk_before, blk_after = _bracket_values(blk_arr)
+        peak_slots = int(pk_arr.sum())
+        peak_ch = float(peak_slots * peak_val * 0.25) if np.isfinite(peak_val) else np.nan
+
+        rows.append(
+            {
+                "fips": rec.fips,
+                "state": rec.state,
+                "county": rec.county,
+                "cycle": rec.cycle,
+                "week_ch": float(rec.week_ch),
+                "week_peak": peak_val,
+                "numeric_slots": int(numeric_mask.sum()),
+                "blank_slots": int(blk_arr.sum()),
+                "absent_slots": int(abs_arr.sum()),
+                "longest_absent_slots": _longest_run(abs_arr),
+                "longest_absent_hours": _longest_run(abs_arr) * 0.25,
+                "absent_run_before_count": abs_before,
+                "absent_run_after_count": abs_after,
+                "longest_blank_slots": _longest_run(blk_arr),
+                "longest_blank_hours": _longest_run(blk_arr) * 0.25,
+                "blank_run_before_count": blk_before,
+                "blank_run_after_count": blk_after,
+                "longest_repeated_peak_slots": _longest_run(pk_arr),
+                "peak_slots_total": peak_slots,
+                "peak_ch_share_pct": (100.0 * peak_ch / float(rec.week_ch)) if rec.week_ch > 0 else np.nan,
+            }
+        )
+    return pd.DataFrame(rows)
 
 
 def build_weeks(
     food: pd.DataFrame,
     records: pd.DataFrame,
-    start_cycle: str = BASELINE_START_CYCLE,
-    end_cycle: str = BASELINE_END_CYCLE,
+    start_cycle: str = SHORT_START_CYCLE,
+    end_cycle: str = SHORT_END_CYCLE,
     anchor: int = DEFAULT_ANCHOR_HOUR,
 ) -> pd.DataFrame:
-    """Aggregate 15-minute EAGLE-I observations into 28-day SNAP-relative county-weeks.
-
-    Clock and missingness rules:
-    - Cycle starts at `anchor`:00 local time (America/New_York) on state issue day.
-    - Weeks 1..4 are exact 168-hour elapsed UTC intervals (672 quarter-hours).
-    - Missing timestamps are never imputed as zero.
-    """
+    """Aggregate 15-minute EAGLE-I observations into 28-day SNAP-relative county-weeks."""
     cycles = pd.date_range(f"{start_cycle}-01", f"{end_cycle}-01", freq="MS")
     raw = records.copy()
     raw["fips"] = raw["fips"].astype(str).str.zfill(5)
@@ -242,21 +430,18 @@ def build_weeks(
         elapsed = r["time"] - starts.take(idx)
         in_window = (elapsed >= pd.Timedelta(0)) & (elapsed < pd.Timedelta(days=28))
         r = r.loc[in_window].copy()
-        elapsed = elapsed.loc[r.index]
 
-        # Documented EAGLE-I scraper jitter: 4 timestamps in 2020 & Mar 2023 fired 1 min late
-        # (:16/:31/:46 instead of :15/:30/:45) with zero slot collisions. Enforce <= 1 min jitter
-        # and snap to the 15-minute slot cleanly; verify zero collisions afterwards.
+        # Documented EAGLE-I scraper jitter: 4 timestamps in Nov 2020 & Mar 2023 fired 1 min late
+        # (:16/:31/:46 instead of :15/:30/:45) with zero slot collisions.
         floored = r["time"].dt.floor("15min")
         jitter = r["time"] - floored
-        assert (jitter <= pd.Timedelta(minutes=1)).all(), (
-            f"Unexpected timestamp jitter > 1 min in {state}: max={jitter.max()}"
-        )
+        if not (jitter <= pd.Timedelta(minutes=1)).all():
+            raise ValueError(f"Unexpected timestamp jitter > 1 min in {state}: max={jitter.max()}")
         r["time"] = floored
-        assert not r.duplicated(["fips", "time"]).any(), (
-            f"Duplicate (fips, 15min slot) in {state} after snapping <=1min jitter"
-        )
-        assert (r["out"].dropna() >= 0).all(), "Negative outage count encountered"
+        if r.duplicated(["fips", "time"]).any():
+            raise ValueError(f"Duplicate (fips, 15min slot) in {state} after snapping <=1min jitter")
+        if not (r["out"].dropna() >= 0).all():
+            raise ValueError(f"Negative outage count encountered in {state}")
 
         elapsed = r["time"] - starts.take(idx[in_window.to_numpy()])
         slots = elapsed // pd.Timedelta(minutes=15)
@@ -301,9 +486,8 @@ def build_weeks(
     grid["matched72"] = grid["first72_n"].gt(0).groupby(level=[0, 1]).transform("all")
 
     expected_rows = len(food) * len(cycles) * 4
-    assert len(grid) == expected_rows, f"Expected {expected_rows} rows, got {len(grid)}"
-    assert grid["week_n"].max() <= 672
-    assert grid["week_n"].sum() == len(valid)
+    if len(grid) != expected_rows or grid["week_n"].max() > 672 or grid["week_n"].sum() != len(valid):
+        raise ValueError(f"Panel integrity failure: rows={len(grid)} vs expected={expected_rows}")
 
     food_cols = ["fips", "state", "county", "food_pct", "state_food_pct", "issue_day"]
     panel = food[food_cols].merge(grid.reset_index(), on="fips", validate="one_to_many")
@@ -312,16 +496,33 @@ def build_weeks(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stream", action="store_true", help="Stream EAGLE-I from Figshare v4")
+    parser.add_argument("--rebuild-reference", action="store_true", help="Rebuild CHR/MCC/coverage/DQI reference tables")
+    parser.add_argument("--stream", action="store_true", help="Stream EAGLE-I from Figshare v4 via curl")
     parser.add_argument("--local-dir", type=Path, help="Directory with local raw EAGLE-I CSVs")
     parser.add_argument("--cached-gz-dir", type=Path, help="Directory with pre-extracted nh_ri_vt_*.csv.gz")
+    parser.add_argument("--data-dir", type=Path, default=DATA_DIR, help="Target data/ directory")
     parser.add_argument("--start-year", type=int, default=2019)
     parser.add_argument("--end-year", type=int, default=2025)
-    parser.add_argument("--also-midnight", action="store_true", help="Also build anchor=0 midnight panel")
+    parser.add_argument("--also-midnight", action="store_true", help="Also build anchor=0 midnight panels")
     parser.add_argument("--workers", type=int, default=3)
     args = parser.parse_args()
 
-    food = load_reference_counties()
+    ref_dir = args.data_dir / "reference"
+    proc_dir = args.data_dir / "processed"
+
+    if args.rebuild_reference:
+        digests = rebuild_reference_tables(ref_dir)
+        print("Rebuilt reference tables:", digests)
+        if not (args.stream or args.local_dir or args.cached_gz_dir):
+            return
+
+    if (args.start_year, args.end_year) not in {(2023, 2025), (2019, 2025)}:
+        raise SystemExit(
+            f"Unsupported year range {args.start_year}..{args.end_year}. "
+            "Use --start-year 2023 --end-year 2025 or --start-year 2019 --end-year 2025."
+        )
+
+    food = load_reference_counties(data_dir=args.data_dir)
     years = list(range(args.start_year, args.end_year + 1))
 
     if args.cached_gz_dir is not None:
@@ -329,35 +530,41 @@ def main() -> None:
     elif args.local_dir is not None:
         records = read_local_eagle_csvs(args.local_dir, years, set(food["fips"]))
     elif args.stream:
-        tmp_dir = DATA_PROC_DIR / "_stream_cache"
+        tmp_dir = proc_dir / "_stream_cache"
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as ex:
             list(ex.map(lambda y: stream_extract_eagle_year(y, tmp_dir), years))
         records = read_cached_gz(tmp_dir, years)
     else:
-        raise SystemExit("Provide one of --stream, --local-dir, or --cached-gz-dir")
+        raise SystemExit("Provide one of --rebuild-reference, --stream, --local-dir, or --cached-gz-dir")
 
-    DATA_PROC_DIR.mkdir(parents=True, exist_ok=True)
+    proc_dir.mkdir(parents=True, exist_ok=True)
     if args.start_year <= 2023 and args.end_year >= 2025:
-        p2 = build_weeks(food, records, BASELINE_START_CYCLE, BASELINE_END_CYCLE, anchor=6)
-        p2.to_csv(DATA_PROC_DIR / "county_weeks_2023_2025.csv", index=False)
+        p2 = build_weeks(food, records, SHORT_START_CYCLE, SHORT_END_CYCLE, anchor=6)
+        p2.to_csv(proc_dir / "county_weeks_2023_2025.csv", index=False)
         print(
             f"Saved county_weeks_2023_2025.csv: {len(p2):,} rows, "
             f"{p2['week_n'].sum():,} snapshots, {int(p2['matched4'].sum() // 4)} matched cycles"
         )
+        if args.also_midnight:
+            p2_0 = build_weeks(food, records, SHORT_START_CYCLE, SHORT_END_CYCLE, anchor=0)
+            p2_0.to_csv(proc_dir / "county_weeks_2023_2025_midnight.csv", index=False)
+            print("Saved county_weeks_2023_2025_midnight.csv")
 
     if args.start_year <= 2019 and args.end_year >= 2025:
         p6 = build_weeks(food, records, EXTENDED_START_CYCLE, EXTENDED_END_CYCLE, anchor=6)
-        p6.to_csv(DATA_PROC_DIR / "county_weeks_2019_2025.csv", index=False)
+        p6.to_csv(proc_dir / "county_weeks_2019_2025.csv", index=False)
         print(
             f"Saved county_weeks_2019_2025.csv: {len(p6):,} rows, "
             f"{p6['week_n'].sum():,} snapshots, {int(p6['matched4'].sum() // 4)} matched cycles"
         )
+        # Emit slot-level storm quality audit for top W1 events (including Providence Jul 2025)
+        audit = audit_influential_storm_weeks(records, p6, top_n=12, anchor=6)
+        audit.to_csv(ref_dir / "storm_week_slot_audit.csv", index=False)
+        print(f"Saved {ref_dir / 'storm_week_slot_audit.csv'} ({len(audit)} top W1 storm weeks)")
         if args.also_midnight:
             p6_0 = build_weeks(food, records, EXTENDED_START_CYCLE, EXTENDED_END_CYCLE, anchor=0)
-            p6_0.to_csv(DATA_PROC_DIR / "county_weeks_2019_2025_midnight.csv", index=False)
-            p2_0 = build_weeks(food, records, BASELINE_START_CYCLE, BASELINE_END_CYCLE, anchor=0)
-            p2_0.to_csv(DATA_PROC_DIR / "county_weeks_2023_2025_midnight.csv", index=False)
-            print("Saved midnight-anchor (anchor=0) sensitivity panels.")
+            p6_0.to_csv(proc_dir / "county_weeks_2019_2025_midnight.csv", index=False)
+            print("Saved county_weeks_2019_2025_midnight.csv")
 
 
 if __name__ == "__main__":

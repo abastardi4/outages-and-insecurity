@@ -1,4 +1,4 @@
-.PHONY: run test rebuild-2yr rebuild-6yr clean
+.PHONY: run test rebuild-reference rebuild-2yr rebuild-6yr clean
 
 PYTHON ?= python3
 
@@ -8,8 +8,11 @@ run:
 test:
 	PYTHONPATH=src $(PYTHON) -m pytest -v
 
+rebuild-reference:
+	PYTHONPATH=src $(PYTHON) -m snap_outage.prepare --rebuild-reference
+
 rebuild-2yr:
-	PYTHONPATH=src $(PYTHON) -m snap_outage.prepare --stream --start-year 2023 --end-year 2025
+	PYTHONPATH=src $(PYTHON) -m snap_outage.prepare --stream --start-year 2023 --end-year 2025 --also-midnight
 
 rebuild-6yr:
 	PYTHONPATH=src $(PYTHON) -m snap_outage.prepare --stream --start-year 2019 --end-year 2025 --also-midnight

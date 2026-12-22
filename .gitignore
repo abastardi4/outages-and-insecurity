@@ -18,8 +18,9 @@ build/
 # Gurobi license files (keep local, never commit)
 *.lic
 
-# Multi-GB raw EAGLE-I source downloads (rebuilt via prepare.py)
+# Multi-GB raw EAGLE-I downloads and streaming caches (rebuilt via prepare.py)
 data/raw/
+data/processed/_stream_cache/
 *.part
 2019.csv
 2020.csv
