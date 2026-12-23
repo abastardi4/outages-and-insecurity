@@ -1,0 +1,3 @@
+target_scale,n_scored,months_identical_to_prior_mean,prior_mean_only_pct,tree_plus_prior_mean_pct,tree_tie_averaged_pct,delta_tree_vs_prior_mean_pp
+log1p,59,44,45.642396808837994,43.46621392508814,25.11803544332258,-2.17618288374985
+raw,59,45,45.642396808837994,43.34695615519648,29.725504440284283,-2.295440653641514

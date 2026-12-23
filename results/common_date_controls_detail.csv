@@ -1,0 +1,16 @@
+calendar,eval_year,n_train_shared,n_test_scored,selected_fips,selected_counties,selected_ch,eligible_total_ch,coverage_pct
+common_day_1,FY2021,10,11,44007|33003|50025,"Providence, RI / Carroll, NH / Windham, VT",604009.5,1241064.0,48.66868267873373
+state_schedule,FY2021,10,11,44007|50025|33003,"Providence, RI / Windham, VT / Carroll, NH",604009.5,1241064.0,48.66868267873373
+common_day_5,FY2021,10,11,44007|33003|33009,"Providence, RI / Carroll, NH / Grafton, NH",590494.75,1241064.0,47.57971788723225
+common_day_1,FY2022,17,12,44007|33003|33001,"Providence, RI / Carroll, NH / Belknap, NH",116696.5,493057.75,23.667917196312196
+state_schedule,FY2022,17,12,44007|33003|50025,"Providence, RI / Carroll, NH / Windham, VT",149846.25,493057.75,30.391216850358806
+common_day_5,FY2022,17,12,44007|33003|33001,"Providence, RI / Carroll, NH / Belknap, NH",116696.5,493057.75,23.667917196312196
+common_day_1,FY2023,26,12,44007|33003|50025,"Providence, RI / Carroll, NH / Windham, VT",201492.0,577918.0,34.86515387996221
+state_schedule,FY2023,26,12,44007|33003|50025,"Providence, RI / Carroll, NH / Windham, VT",201492.0,577918.0,34.86515387996221
+common_day_5,FY2023,26,12,44007|33003|33001,"Providence, RI / Carroll, NH / Belknap, NH",214654.0,577918.0,37.142639613232326
+common_day_1,FY2024,36,12,44007|33003|50025,"Providence, RI / Carroll, NH / Windham, VT",991295.0,2399071.0,41.31995259831827
+state_schedule,FY2024,36,12,44007|50025|33003,"Providence, RI / Windham, VT / Carroll, NH",991295.0,2399071.0,41.31995259831827
+common_day_5,FY2024,36,12,44007|33003|33001,"Providence, RI / Carroll, NH / Belknap, NH",1295216.75,2399071.0,53.98826253995818
+common_day_1,FY2025,46,12,44007|33003|33001,"Providence, RI / Carroll, NH / Belknap, NH",503475.0,723336.0,69.60458210292312
+state_schedule,FY2025,46,12,44007|33003|33001,"Providence, RI / Carroll, NH / Belknap, NH",503475.0,723336.0,69.60458210292312
+common_day_5,FY2025,46,12,44007|33003|33001,"Providence, RI / Carroll, NH / Belknap, NH",503475.0,723336.0,69.60458210292312

@@ -1,7 +1,10 @@
 {
   "provenance": {
-    "git_commit": "eb85aabe4bda6e2a640feb149cb86977e930ffec",
+    "git_commit": "8313716bc4a58625b1aa88ef5d2ffc84d6b286a2",
+    "git_dirty": false,
+    "source_sha256": "7f6138e08d359245a33fad6c8228151905142784b074aa609840bee18e4f8a4e",
     "python_version": "3.14.0",
+    "platform": "macOS-14.7.1-arm64-arm-64bit-Mach-O",
     "packages": {
       "gurobipy": "14.0.0",
       "pandas": "2.3.3",
@@ -16,13 +19,24 @@
       "fy2025_tree": 0,
       "expanding_ml": 42
     },
+    "hedge_expert_priority": [
+      "Expanding All-4-Weeks",
+      "Expanding W1 Only",
+      "Expanding Gamma-1 Robust",
+      "Expanding CVaR-50%",
+      "Last 3 First Weeks",
+      "Expanding Log-W1"
+    ],
     "input_sha256": {
       "county_food_insecurity.csv": "b05da5466548b41a1c888ecd77dfa9fb6961c6ec8614a13fe1cfa297d6cc2e1e",
       "eagle_i_coverage_nh_ri_vt.csv": "56e93f9b48c45b09c91feb891ee4e5ff701b5f7b113cb0cb8509ed77646bd1ce",
       "eagle_i_dqi_fema1.csv": "65798231ca84c35702c83435a9f18d151561ef3b956b6ec86ccbaf2e3c05c5af",
+      "storm_week_slot_audit.csv": "3071d971de880cb9e0ad5c90d579b3c0e99d730d2e265869a60f522467d18409",
       "county_weeks_2023_2025.csv": "4282fb0971cafbdcf680e921012eea0b37437fa937782be62d61899f1eb6998c",
+      "county_weeks_2023_2025_midnight.csv": "e7a2d2a9440b2481a4f9aad88e3ad558e79769569b3bc7181a93987df214bc49",
       "county_weeks_2019_2025.csv": "b169cffaf0a4038d1f56905508e16e532f6f72f7fdd55e36c77c6811ee32c76f",
-      "county_weeks_2019_2025_midnight.csv": "88742e16d32550052a3e9e4a72df8ce3e74e6ee113c7e746ded9cf35b812e196"
+      "county_weeks_2019_2025_midnight.csv": "88742e16d32550052a3e9e4a72df8ce3e74e6ee113c7e746ded9cf35b812e196",
+      "common_date_windows_2019_2025.csv": "036d0000ce98a66ad703370df80c6ff301f282171cf3f4b209e2f97400c87c00"
     }
   },
   "solver": {
@@ -734,9 +748,312 @@
       "target_unit": "customer_hours"
     }
   ],
+  "rolling_5yr_capacity_sweep": [
+    {
+      "scenario": "capacity_1",
+      "k": 1,
+      "n_test_scored": 59,
+      "train_counts": "10/19/28/38/48",
+      "years_differ": 0,
+      "w1_pooled_pct": 14.146389418573289,
+      "all4_pooled_pct": 14.146389418573289,
+      "pooled_gap_pp": 0.0,
+      "w1_mean_monthly_pct": 19.48867136986445,
+      "all4_mean_monthly_pct": 19.48867136986445,
+      "mean_monthly_gap_pp": 0.0,
+      "months_w1_ahead": 0,
+      "months_w1_behind": 0,
+      "months_tied": 59
+    },
+    {
+      "scenario": "capacity_2",
+      "k": 2,
+      "n_test_scored": 59,
+      "train_counts": "10/19/28/38/48",
+      "years_differ": 1,
+      "w1_pooled_pct": 21.739250642211186,
+      "all4_pooled_pct": 22.139599582975027,
+      "pooled_gap_pp": -0.4003489407638412,
+      "w1_mean_monthly_pct": 29.90939600340942,
+      "all4_mean_monthly_pct": 29.79503371834868,
+      "mean_monthly_gap_pp": 0.11436228506073931,
+      "months_w1_ahead": 7,
+      "months_w1_behind": 5,
+      "months_tied": 47
+    },
+    {
+      "scenario": "capacity_3",
+      "k": 3,
+      "n_test_scored": 59,
+      "train_counts": "10/19/28/38/48",
+      "years_differ": 2,
+      "w1_pooled_pct": 45.08495275991066,
+      "all4_pooled_pct": 40.252216106450945,
+      "pooled_gap_pp": 4.832736653459712,
+      "w1_mean_monthly_pct": 40.71316980370452,
+      "all4_mean_monthly_pct": 38.726513256889056,
+      "mean_monthly_gap_pp": 1.9866565468154604,
+      "months_w1_ahead": 16,
+      "months_w1_behind": 7,
+      "months_tied": 36
+    },
+    {
+      "scenario": "capacity_4",
+      "k": 4,
+      "n_test_scored": 59,
+      "train_counts": "10/19/28/38/48",
+      "years_differ": 4,
+      "w1_pooled_pct": 55.698268641605516,
+      "all4_pooled_pct": 55.16119005122278,
+      "pooled_gap_pp": 0.537078590382734,
+      "w1_mean_monthly_pct": 49.460423128284106,
+      "all4_mean_monthly_pct": 48.89847998678305,
+      "mean_monthly_gap_pp": 0.5619431415010538,
+      "months_w1_ahead": 20,
+      "months_w1_behind": 27,
+      "months_tied": 12
+    },
+    {
+      "scenario": "capacity_5",
+      "k": 5,
+      "n_test_scored": 59,
+      "train_counts": "10/19/28/38/48",
+      "years_differ": 5,
+      "w1_pooled_pct": 64.26417279735053,
+      "all4_pooled_pct": 60.23979809904292,
+      "pooled_gap_pp": 4.024374698307604,
+      "w1_mean_monthly_pct": 54.938283730103706,
+      "all4_mean_monthly_pct": 56.54965032327872,
+      "mean_monthly_gap_pp": -1.6113665931750134,
+      "months_w1_ahead": 26,
+      "months_w1_behind": 33,
+      "months_tied": 0
+    }
+  ],
+  "rolling_5yr_sensitivity_diagnostics": [
+    {
+      "scenario": "lookback_last_6",
+      "k": 3,
+      "n_test_scored": 59,
+      "train_counts": "6/6/6/6/6",
+      "years_differ": 3,
+      "w1_pooled_pct": 33.97737773398921,
+      "all4_pooled_pct": 26.533119493718473,
+      "pooled_gap_pp": 7.4442582402707345,
+      "w1_mean_monthly_pct": 33.59975361502539,
+      "all4_mean_monthly_pct": 32.12648681443248,
+      "mean_monthly_gap_pp": 1.47326680059291,
+      "months_w1_ahead": 17,
+      "months_w1_behind": 19,
+      "months_tied": 23
+    },
+    {
+      "scenario": "lookback_last_10",
+      "k": 3,
+      "n_test_scored": 59,
+      "train_counts": "10/10/10/10/10",
+      "years_differ": 5,
+      "w1_pooled_pct": 32.37576575757229,
+      "all4_pooled_pct": 32.67609071705413,
+      "pooled_gap_pp": -0.30032495948184135,
+      "w1_mean_monthly_pct": 34.78495349539689,
+      "all4_mean_monthly_pct": 37.04370204259401,
+      "mean_monthly_gap_pp": -2.258748547197122,
+      "months_w1_ahead": 28,
+      "months_w1_behind": 31,
+      "months_tied": 0
+    },
+    {
+      "scenario": "lookback_last_12",
+      "k": 3,
+      "n_test_scored": 59,
+      "train_counts": "10/12/12/12/12",
+      "years_differ": 5,
+      "w1_pooled_pct": 33.45639553833148,
+      "all4_pooled_pct": 32.67609071705413,
+      "pooled_gap_pp": 0.7803048212773476,
+      "w1_mean_monthly_pct": 36.56217683081411,
+      "all4_mean_monthly_pct": 37.04370204259401,
+      "mean_monthly_gap_pp": -0.4815252117799034,
+      "months_w1_ahead": 29,
+      "months_w1_behind": 30,
+      "months_tied": 0
+    },
+    {
+      "scenario": "lookback_last_18",
+      "k": 3,
+      "n_test_scored": 59,
+      "train_counts": "10/18/18/18/18",
+      "years_differ": 3,
+      "w1_pooled_pct": 29.24131605484956,
+      "all4_pooled_pct": 37.56173984039866,
+      "pooled_gap_pp": -8.3204237855491,
+      "w1_mean_monthly_pct": 32.88141802806507,
+      "all4_mean_monthly_pct": 34.41101897339641,
+      "mean_monthly_gap_pp": -1.5296009453313388,
+      "months_w1_ahead": 13,
+      "months_w1_behind": 22,
+      "months_tied": 24
+    },
+    {
+      "scenario": "lookback_last_24",
+      "k": 3,
+      "n_test_scored": 59,
+      "train_counts": "10/19/24/24/24",
+      "years_differ": 4,
+      "w1_pooled_pct": 27.925308128191705,
+      "all4_pooled_pct": 29.45378478499214,
+      "pooled_gap_pp": -1.5284766568004358,
+      "w1_mean_monthly_pct": 35.04849545978762,
+      "all4_mean_monthly_pct": 33.86735584183618,
+      "mean_monthly_gap_pp": 1.1811396179514375,
+      "months_w1_ahead": 24,
+      "months_w1_behind": 23,
+      "months_tied": 12
+    },
+    {
+      "scenario": "lookback_last_30",
+      "k": 3,
+      "n_test_scored": 59,
+      "train_counts": "10/19/28/30/30",
+      "years_differ": 3,
+      "w1_pooled_pct": 46.97572480584155,
+      "all4_pooled_pct": 37.648496601793,
+      "pooled_gap_pp": 9.327228204048552,
+      "w1_mean_monthly_pct": 38.18234801091,
+      "all4_mean_monthly_pct": 36.78821945661144,
+      "mean_monthly_gap_pp": 1.394128554298554,
+      "months_w1_ahead": 18,
+      "months_w1_behind": 17,
+      "months_tied": 24
+    },
+    {
+      "scenario": "lookback_last_36",
+      "k": 3,
+      "n_test_scored": 59,
+      "train_counts": "10/19/28/36/36",
+      "years_differ": 3,
+      "w1_pooled_pct": 46.97572480584155,
+      "all4_pooled_pct": 37.648496601793,
+      "pooled_gap_pp": 9.327228204048552,
+      "w1_mean_monthly_pct": 38.18234801091,
+      "all4_mean_monthly_pct": 36.78821945661144,
+      "mean_monthly_gap_pp": 1.394128554298554,
+      "months_w1_ahead": 18,
+      "months_w1_behind": 17,
+      "months_tied": 24
+    },
+    {
+      "scenario": "lookback_last_42",
+      "k": 3,
+      "n_test_scored": 59,
+      "train_counts": "10/19/28/38/42",
+      "years_differ": 2,
+      "w1_pooled_pct": 45.08495275991066,
+      "all4_pooled_pct": 40.252216106450945,
+      "pooled_gap_pp": 4.832736653459712,
+      "w1_mean_monthly_pct": 40.71316980370452,
+      "all4_mean_monthly_pct": 38.726513256889056,
+      "mean_monthly_gap_pp": 1.9866565468154604,
+      "months_w1_ahead": 16,
+      "months_w1_behind": 7,
+      "months_tied": 36
+    },
+    {
+      "scenario": "lookback_last_48",
+      "k": 3,
+      "n_test_scored": 59,
+      "train_counts": "10/19/28/38/48",
+      "years_differ": 2,
+      "w1_pooled_pct": 45.08495275991066,
+      "all4_pooled_pct": 40.252216106450945,
+      "pooled_gap_pp": 4.832736653459712,
+      "w1_mean_monthly_pct": 40.71316980370452,
+      "all4_mean_monthly_pct": 38.726513256889056,
+      "mean_monthly_gap_pp": 1.9866565468154604,
+      "months_w1_ahead": 16,
+      "months_w1_behind": 7,
+      "months_tied": 36
+    },
+    {
+      "scenario": "midnight_anchor",
+      "k": 3,
+      "n_test_scored": 59,
+      "train_counts": "10/19/28/38/48",
+      "years_differ": 2,
+      "w1_pooled_pct": 44.78157067674271,
+      "all4_pooled_pct": 40.04075595088347,
+      "pooled_gap_pp": 4.740814725859238,
+      "w1_mean_monthly_pct": 40.63214168769918,
+      "all4_mean_monthly_pct": 38.486787616776276,
+      "mean_monthly_gap_pp": 2.145354070922906,
+      "months_w1_ahead": 16,
+      "months_w1_behind": 7,
+      "months_tied": 36
+    },
+    {
+      "scenario": "min_2_slots_per_week",
+      "k": 3,
+      "n_test_scored": 59,
+      "train_counts": "9/18/27/35/44",
+      "years_differ": 3,
+      "w1_pooled_pct": 45.08495275991066,
+      "all4_pooled_pct": 25.909780972644548,
+      "pooled_gap_pp": 19.17517178726611,
+      "w1_mean_monthly_pct": 40.71316980370452,
+      "all4_mean_monthly_pct": 36.85574603534825,
+      "mean_monthly_gap_pp": 3.85742376835627,
+      "months_w1_ahead": 26,
+      "months_w1_behind": 9,
+      "months_tied": 24
+    },
+    {
+      "scenario": "min_4_slots_per_week",
+      "k": 3,
+      "n_test_scored": 58,
+      "train_counts": "8/16/24/32/41",
+      "years_differ": 2,
+      "w1_pooled_pct": 45.11268490284587,
+      "all4_pooled_pct": 29.147371047244615,
+      "pooled_gap_pp": 15.965313855601256,
+      "w1_mean_monthly_pct": 40.69858678099111,
+      "all4_mean_monthly_pct": 37.30991513325685,
+      "mean_monthly_gap_pp": 3.388671647734256,
+      "months_w1_ahead": 18,
+      "months_w1_behind": 5,
+      "months_tied": 35
+    },
+    {
+      "scenario": "min_8_slots_per_week",
+      "k": 3,
+      "n_test_scored": 55,
+      "train_counts": "5/11/16/22/28",
+      "years_differ": 2,
+      "w1_pooled_pct": 45.735648994636996,
+      "all4_pooled_pct": 29.433524204408442,
+      "pooled_gap_pp": 16.302124790228554,
+      "w1_mean_monthly_pct": 41.26615699737395,
+      "all4_mean_monthly_pct": 37.981462921499826,
+      "mean_monthly_gap_pp": 3.284694075874121,
+      "months_w1_ahead": 17,
+      "months_w1_behind": 4,
+      "months_tied": 34
+    }
+  ],
+  "paired_two_eval_months_summary": {
+    "n_pairs": 1711,
+    "n_reversals": 0,
+    "min_diff_pp": 0.8496,
+    "min_pair": [
+      "2020-12",
+      "2025-03"
+    ]
+  },
   "paired_month_deletion": {
     "delete_test": {
       "n_runs": 59,
+      "n_no_op_runs": 0,
+      "no_op_cycles": [],
       "n_reversals": 0,
       "min_diff_pp": 1.941,
       "max_diff_pp": 7.1735,
@@ -744,6 +1061,8 @@
     },
     "delete_train": {
       "n_runs": 48,
+      "n_no_op_runs": 0,
+      "no_op_cycles": [],
       "n_reversals": 2,
       "min_diff_pp": -6.1916,
       "max_diff_pp": 19.1752,
@@ -754,6 +1073,12 @@
     },
     "delete_both": {
       "n_runs": 72,
+      "n_no_op_runs": 3,
+      "no_op_cycles": [
+        "2020-01",
+        "2020-09",
+        "2021-02"
+      ],
       "n_reversals": 2,
       "min_diff_pp": -6.1916,
       "max_diff_pp": 19.3229,
@@ -763,6 +1088,47 @@
       ]
     }
   },
+  "common_date_controls": [
+    {
+      "calendar": "common_day_1",
+      "description": "First of month in all states",
+      "shared_train_counts": "10/17/26/36/46",
+      "n_test_scored": 59,
+      "selected_ch": 2416968.0,
+      "denominator_ch": 5434446.75,
+      "coverage_pct": 44.474959663557286,
+      "excl_2024_04_pct": 43.670164422044124,
+      "net_diff_vs_state_ch": -33149.75,
+      "april_2024_diff_vs_state_ch": 0.0,
+      "april_2024_share_of_diff_pct": -0.0
+    },
+    {
+      "calendar": "state_schedule",
+      "description": "State SNAP schedule (RI/VT 1st, NH 5th)",
+      "shared_train_counts": "10/17/26/36/46",
+      "n_test_scored": 59,
+      "selected_ch": 2450117.75,
+      "denominator_ch": 5434446.75,
+      "coverage_pct": 45.08495275991066,
+      "excl_2024_04_pct": 44.57560894334647,
+      "net_diff_vs_state_ch": 0.0,
+      "april_2024_diff_vs_state_ch": 0.0,
+      "april_2024_share_of_diff_pct": null
+    },
+    {
+      "calendar": "common_day_5",
+      "description": "Fifth of month in all states",
+      "shared_train_counts": "10/17/26/36/46",
+      "n_test_scored": 59,
+      "selected_ch": 2720537.0,
+      "denominator_ch": 5434446.75,
+      "coverage_pct": 50.06097446810018,
+      "excl_2024_04_pct": 44.78889531521111,
+      "net_diff_vs_state_ch": 270419.25,
+      "april_2024_diff_vs_state_ch": 262610.5,
+      "april_2024_share_of_diff_pct": 97.11235424253266
+    }
+  ],
   "cross_week_controls_w1": [
     {
       "predictor": "Week 1 only",
@@ -830,7 +1196,12 @@
       "future_w4_pct": 37.25914662572844,
       "future_all4_pooled_pct": 36.8995842543865,
       "w1_minus_w234_mean_pp": 11.429643247774784,
-      "n_common_test_months": 51
+      "n_common_test_months": 51,
+      "vs_all4_on_w1_pp": 5.148359222901298,
+      "vs_all4_on_w2_pp": -0.09964558983175564,
+      "vs_all4_on_w3_pp": 0.29368826003914705,
+      "vs_all4_on_w4_pp": 0.7053305399784193,
+      "contrast_vs_all4_pp": 4.848568152839362
     },
     {
       "predictor": "All four weeks",
@@ -840,7 +1211,12 @@
       "future_w4_pct": 36.55381608575002,
       "future_all4_pooled_pct": 35.472650258793855,
       "w1_minus_w234_mean_pp": 6.581075094935429,
-      "n_common_test_months": 51
+      "n_common_test_months": 51,
+      "vs_all4_on_w1_pp": 0.0,
+      "vs_all4_on_w2_pp": 0.0,
+      "vs_all4_on_w3_pp": 0.0,
+      "vs_all4_on_w4_pp": 0.0,
+      "contrast_vs_all4_pp": 0.0
     },
     {
       "predictor": "Week 2 only",
@@ -850,7 +1226,12 @@
       "future_w4_pct": 28.501544028658532,
       "future_all4_pooled_pct": 28.16872367696357,
       "w1_minus_w234_mean_pp": 8.085057519511157,
-      "n_common_test_months": 51
+      "n_common_test_months": 51,
+      "vs_all4_on_w1_pp": -6.3045490737087135,
+      "vs_all4_on_w2_pp": 1.9568726749603336,
+      "vs_all4_on_w3_pp": -17.33019511272216,
+      "vs_all4_on_w4_pp": -8.05227205709149,
+      "contrast_vs_all4_pp": 1.5039824245757245
     },
     {
       "predictor": "Week 3 only",
@@ -860,7 +1241,12 @@
       "future_w4_pct": 25.035390224862766,
       "future_all4_pooled_pct": 28.840653617830625,
       "w1_minus_w234_mean_pp": 3.175410361702472,
-      "n_common_test_months": 51
+      "n_common_test_months": 51,
+      "vs_all4_on_w1_pp": -9.762566004090523,
+      "vs_all4_on_w2_pp": -3.4026094058927043,
+      "vs_all4_on_w3_pp": -4.1496685457927285,
+      "vs_all4_on_w4_pp": -11.518425860887255,
+      "contrast_vs_all4_pp": -3.4056647332329604
     },
     {
       "predictor": "County size (2022 MCC)",
@@ -870,7 +1256,12 @@
       "future_w4_pct": 34.61449959758292,
       "future_all4_pooled_pct": 29.692345041744364,
       "w1_minus_w234_mean_pp": 0.5729604189073569,
-      "n_common_test_months": 51
+      "n_common_test_months": 51,
+      "vs_all4_on_w1_pp": -10.084190043586045,
+      "vs_all4_on_w2_pp": -7.364087488200028,
+      "vs_all4_on_w3_pp": -2.9248221263067933,
+      "vs_all4_on_w4_pp": -1.9393164881671012,
+      "contrast_vs_all4_pp": -6.008114676028071
     },
     {
       "predictor": "Week 4 only",
@@ -880,7 +1271,12 @@
       "future_w4_pct": 33.029910010469095,
       "future_all4_pooled_pct": 27.3716588385189,
       "w1_minus_w234_mean_pp": -5.209730365306708,
-      "n_common_test_months": 51
+      "n_common_test_months": 51,
+      "vs_all4_on_w1_pp": -16.929272330944688,
+      "vs_all4_on_w2_pp": -1.0778650729981187,
+      "vs_all4_on_w3_pp": -10.813629463828612,
+      "vs_all4_on_w4_pp": -3.5239060752809266,
+      "contrast_vs_all4_pp": -11.790805460242137
     },
     {
       "predictor": "Weeks 2-4 combined",
@@ -890,7 +1286,50 @@
       "future_w4_pct": 34.01100033132406,
       "future_all4_pooled_pct": 29.044393655824912,
       "w1_minus_w234_mean_pp": -9.573627473786669,
-      "n_common_test_months": 51
+      "n_common_test_months": 51,
+      "vs_all4_on_w1_pp": -18.633882250409407,
+      "vs_all4_on_w2_pp": -6.6383896902585136,
+      "vs_all4_on_w3_pp": 1.7436663996225406,
+      "vs_all4_on_w4_pp": -2.542815754425959,
+      "contrast_vs_all4_pp": -16.154702568722097
+    }
+  ],
+  "eligibility_crossover": [
+    {
+      "train_availability_pool": 15,
+      "test_availability_pool": 15,
+      "n_scored": 59,
+      "denominator_ch": 5434446.75,
+      "all_four_weeks_pct": 40.252216106450945,
+      "first_week_only_pct": 45.08495275991066,
+      "gamma1_robust_pct": 33.850929719754824
+    },
+    {
+      "train_availability_pool": 15,
+      "test_availability_pool": 29,
+      "n_scored": 52,
+      "denominator_ch": 5197679.75,
+      "all_four_weeks_pct": 40.99539318481482,
+      "first_week_only_pct": 45.583955033012565,
+      "gamma1_robust_pct": 33.08270387378138
+    },
+    {
+      "train_availability_pool": 29,
+      "test_availability_pool": 15,
+      "n_scored": 59,
+      "denominator_ch": 5434446.75,
+      "all_four_weeks_pct": 43.74835396077807,
+      "first_week_only_pct": 50.30966123644509,
+      "gamma1_robust_pct": 51.89116076995326
+    },
+    {
+      "train_availability_pool": 29,
+      "test_availability_pool": 29,
+      "n_scored": 52,
+      "denominator_ch": 5197679.75,
+      "all_four_weeks_pct": 44.27459194653153,
+      "first_week_only_pct": 50.251629104313324,
+      "gamma1_robust_pct": 51.94525018591228
     }
   ],
   "normalization_cross_eval": [
@@ -1357,6 +1796,56 @@
       "screened15_denominator_ch": 5197679.75
     }
   ],
+  "state_matched_screens": [
+    {
+      "rule": "First week only",
+      "benchmark_pool": "all_same_state_counts",
+      "n_groups": 2059200,
+      "actual_screen_all29_pct": 27.36044254064172,
+      "median_group_all29_pct": 26.573451809201384,
+      "n_higher": 954096,
+      "n_same": 1716,
+      "n_lower": 1103388,
+      "pct_groups_higher": 46.333333333333336,
+      "denominator_all29_ch": 9546332.25
+    },
+    {
+      "rule": "First week only",
+      "benchmark_pool": "containing_providence",
+      "n_groups": 411840,
+      "actual_screen_all29_pct": 27.36044254064172,
+      "median_group_all29_pct": 28.692357213944653,
+      "n_higher": 350064,
+      "n_same": 1716,
+      "n_lower": 60060,
+      "pct_groups_higher": 85.0,
+      "denominator_all29_ch": 9546332.25
+    },
+    {
+      "rule": "All four weeks",
+      "benchmark_pool": "all_same_state_counts",
+      "n_groups": 2059200,
+      "actual_screen_all29_pct": 24.10613248873671,
+      "median_group_all29_pct": 25.032535401227,
+      "n_higher": 1238952,
+      "n_same": 924,
+      "n_lower": 819324,
+      "pct_groups_higher": 60.166666666666664,
+      "denominator_all29_ch": 9546332.25
+    },
+    {
+      "rule": "All four weeks",
+      "benchmark_pool": "containing_providence",
+      "n_groups": 411840,
+      "actual_screen_all29_pct": 24.10613248873671,
+      "median_group_all29_pct": 28.27627071119382,
+      "n_higher": 299508,
+      "n_same": 924,
+      "n_lower": 111408,
+      "pct_groups_higher": 72.72435897435898,
+      "denominator_all29_ch": 9546332.25
+    }
+  ],
   "expanding_ml_online": [
     {
       "method": "Monthly Hindsight Oracle",
@@ -1372,7 +1861,8 @@
       "median_monthly_pct": 62.74020267945781,
       "loo_min_pct": 71.43168519791897,
       "delta_vs_best_expert_pp": 28.463555190783673,
-      "n_split_ties": 0,
+      "n_county_split_ties": 0,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": null
     },
     {
@@ -1389,14 +1879,33 @@
       "median_monthly_pct": 38.346565211483586,
       "loo_min_pct": 43.74883982245976,
       "delta_vs_best_expert_pp": 0.0,
-      "n_split_ties": 0,
+      "n_county_split_ties": 0,
+      "n_expert_split_ties": 0,
+      "median_cutoff_tie_group": 1.0
+    },
+    {
+      "method": "Prior W1 Mean Only",
+      "category": "Baseline",
+      "target_scale": "raw_history",
+      "tie_policy": "ascending_fips",
+      "n_scheduled": 60,
+      "n_scored": 59,
+      "n_excluded": 1,
+      "denominator_total": 5434446.75,
+      "pooled_coverage_pct": 45.642396808837994,
+      "mean_monthly_pct": 40.75166780093477,
+      "median_monthly_pct": 38.346565211483586,
+      "loo_min_pct": 43.74883982245976,
+      "delta_vs_best_expert_pp": 0.0,
+      "n_county_split_ties": 0,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": 1.0
     },
     {
       "method": "Online: Hedge Top-Expert",
       "category": "Online",
       "target_scale": "monthly_coverage_reward",
-      "tie_policy": "highest_weight_expert",
+      "tie_policy": "declared_expert_priority",
       "n_scheduled": 60,
       "n_scored": 59,
       "n_excluded": 1,
@@ -1406,8 +1915,9 @@
       "median_monthly_pct": 38.346565211483586,
       "loo_min_pct": 43.102420366902976,
       "delta_vs_best_expert_pp": -0.6711998788101141,
-      "n_split_ties": 0,
-      "median_cutoff_tie_group": 2.0
+      "n_county_split_ties": 0,
+      "n_expert_split_ties": 3,
+      "median_cutoff_tie_group": 0.0
     },
     {
       "method": "Online: Hedge Weighted Vote",
@@ -1423,8 +1933,27 @@
       "median_monthly_pct": 37.83885888154872,
       "loo_min_pct": 42.98881508880744,
       "delta_vs_best_expert_pp": -0.7213843801119211,
-      "n_split_ties": 0,
+      "n_county_split_ties": 0,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": 1.0
+    },
+    {
+      "method": "Online: Hedge Top-Expert (tie-avg)",
+      "category": "Online diagnostic",
+      "target_scale": "monthly_coverage_reward",
+      "tie_policy": "equal_avg_tied_leaders",
+      "n_scheduled": 60,
+      "n_scored": 59,
+      "n_excluded": 1,
+      "denominator_total": 5434446.75,
+      "pooled_coverage_pct": 43.79926454028339,
+      "mean_monthly_pct": 40.27805690657118,
+      "median_monthly_pct": 38.346565211483586,
+      "loo_min_pct": 41.8744396211216,
+      "delta_vs_best_expert_pp": -1.843132268554605,
+      "n_county_split_ties": 0,
+      "n_expert_split_ties": 3,
+      "median_cutoff_tie_group": null
     },
     {
       "method": "Expanding Log-W1",
@@ -1440,7 +1969,8 @@
       "median_monthly_pct": 37.16604280366889,
       "loo_min_pct": 41.45706570053301,
       "delta_vs_best_expert_pp": -2.1752582266078875,
-      "n_split_ties": 0,
+      "n_county_split_ties": 0,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": 1.0
     },
     {
@@ -1457,7 +1987,8 @@
       "median_monthly_pct": 34.0883238959513,
       "loo_min_pct": 41.45609151490131,
       "delta_vs_best_expert_pp": -2.1761828837498527,
-      "n_split_ties": 58,
+      "n_county_split_ties": 58,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": 8.0
     },
     {
@@ -1474,7 +2005,8 @@
       "median_monthly_pct": 34.0883238959513,
       "loo_min_pct": 41.05620042982427,
       "delta_vs_best_expert_pp": -2.2954406536415135,
-      "n_split_ties": 56,
+      "n_county_split_ties": 56,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": 11.0
     },
     {
@@ -1491,7 +2023,8 @@
       "median_monthly_pct": 37.16604280366889,
       "loo_min_pct": 37.77396219638188,
       "delta_vs_best_expert_pp": -5.139676821748232,
-      "n_split_ties": 0,
+      "n_county_split_ties": 0,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": 1.0
     },
     {
@@ -1508,7 +2041,8 @@
       "median_monthly_pct": 37.545063282199145,
       "loo_min_pct": 37.61347898457049,
       "delta_vs_best_expert_pp": -5.8874617638705615,
-      "n_split_ties": 0,
+      "n_county_split_ties": 0,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": null
     },
     {
@@ -1525,7 +2059,8 @@
       "median_monthly_pct": 29.820975313910914,
       "loo_min_pct": 36.8366151961504,
       "delta_vs_best_expert_pp": -6.554784072546113,
-      "n_split_ties": 25,
+      "n_county_split_ties": 25,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": 2.0
     },
     {
@@ -1542,7 +2077,8 @@
       "median_monthly_pct": 26.273419627602586,
       "loo_min_pct": 32.26253582371149,
       "delta_vs_best_expert_pp": -9.62306788634924,
-      "n_split_ties": 0,
+      "n_county_split_ties": 0,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": 1.0
     },
     {
@@ -1559,7 +2095,8 @@
       "median_monthly_pct": 38.150412892533645,
       "loo_min_pct": 31.19147070914607,
       "delta_vs_best_expert_pp": -12.066633093791928,
-      "n_split_ties": 0,
+      "n_county_split_ties": 0,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": 0.0
     },
     {
@@ -1576,7 +2113,8 @@
       "median_monthly_pct": 27.687328852377398,
       "loo_min_pct": 29.42774146903381,
       "delta_vs_best_expert_pp": -13.749405662437795,
-      "n_split_ties": 25,
+      "n_county_split_ties": 25,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": 2.0
     },
     {
@@ -1593,7 +2131,8 @@
       "median_monthly_pct": 20.7300625767923,
       "loo_min_pct": 26.70512699796284,
       "delta_vs_best_expert_pp": -15.916892368553711,
-      "n_split_ties": 56,
+      "n_county_split_ties": 56,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": 11.0
     },
     {
@@ -1610,7 +2149,8 @@
       "median_monthly_pct": 35.8561251625677,
       "loo_min_pct": 25.647889182070834,
       "delta_vs_best_expert_pp": -17.3426623418474,
-      "n_split_ties": 0,
+      "n_county_split_ties": 0,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": 0.0
     },
     {
@@ -1627,7 +2167,8 @@
       "median_monthly_pct": 29.820975313910914,
       "loo_min_pct": 24.86877816474865,
       "delta_vs_best_expert_pp": -17.92018203140918,
-      "n_split_ties": 17,
+      "n_county_split_ties": 17,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": 1.0
     },
     {
@@ -1644,7 +2185,8 @@
       "median_monthly_pct": 32.990154364881214,
       "loo_min_pct": 24.88921667623566,
       "delta_vs_best_expert_pp": -18.057187698085368,
-      "n_split_ties": 0,
+      "n_county_split_ties": 0,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": 1.0
     },
     {
@@ -1661,7 +2203,8 @@
       "median_monthly_pct": 32.990154364881214,
       "loo_min_pct": 24.88921667623566,
       "delta_vs_best_expert_pp": -18.057187698085368,
-      "n_split_ties": 0,
+      "n_county_split_ties": 0,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": 1.0
     },
     {
@@ -1678,7 +2221,8 @@
       "median_monthly_pct": 26.252406466726974,
       "loo_min_pct": 24.561303853926827,
       "delta_vs_best_expert_pp": -18.212024066663272,
-      "n_split_ties": 0,
+      "n_county_split_ties": 0,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": 1.0
     },
     {
@@ -1695,7 +2239,8 @@
       "median_monthly_pct": 26.252406466726974,
       "loo_min_pct": 24.561303853926827,
       "delta_vs_best_expert_pp": -18.212024066663272,
-      "n_split_ties": 0,
+      "n_county_split_ties": 0,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": 1.0
     },
     {
@@ -1712,7 +2257,8 @@
       "median_monthly_pct": 33.34458319271009,
       "loo_min_pct": 24.272831009617878,
       "delta_vs_best_expert_pp": -18.556095429585366,
-      "n_split_ties": 17,
+      "n_county_split_ties": 17,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": 1.0
     },
     {
@@ -1729,7 +2275,8 @@
       "median_monthly_pct": 33.44458194272571,
       "loo_min_pct": 22.800428106427166,
       "delta_vs_best_expert_pp": -20.179887676698645,
-      "n_split_ties": 0,
+      "n_county_split_ties": 0,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": 1.0
     },
     {
@@ -1746,7 +2293,8 @@
       "median_monthly_pct": 33.44458194272571,
       "loo_min_pct": 22.800428106427166,
       "delta_vs_best_expert_pp": -20.179887676698645,
-      "n_split_ties": 0,
+      "n_county_split_ties": 0,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": 1.0
     },
     {
@@ -1763,7 +2311,8 @@
       "median_monthly_pct": 27.294485315526916,
       "loo_min_pct": 24.296696773995738,
       "delta_vs_best_expert_pp": -20.524361365515414,
-      "n_split_ties": 58,
+      "n_county_split_ties": 58,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": 8.0
     },
     {
@@ -1780,7 +2329,8 @@
       "median_monthly_pct": 32.990154364881214,
       "loo_min_pct": 21.316835886220304,
       "delta_vs_best_expert_pp": -21.655373658781368,
-      "n_split_ties": 0,
+      "n_county_split_ties": 0,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": 1.0
     },
     {
@@ -1797,7 +2347,8 @@
       "median_monthly_pct": 32.990154364881214,
       "loo_min_pct": 21.316835886220304,
       "delta_vs_best_expert_pp": -21.655373658781368,
-      "n_split_ties": 0,
+      "n_county_split_ties": 0,
+      "n_expert_split_ties": 0,
       "median_cutoff_tie_group": 1.0
     }
   ],
@@ -2219,6 +2770,44 @@
       "vt_slots": null
     }
   ],
+  "ml_tree_ablation": [
+    {
+      "target_scale": "log1p",
+      "n_scored": 59,
+      "months_identical_to_prior_mean": 44,
+      "prior_mean_only_pct": 45.642396808837994,
+      "tree_plus_prior_mean_pct": 43.46621392508814,
+      "tree_tie_averaged_pct": 25.11803544332258,
+      "delta_tree_vs_prior_mean_pp": -2.17618288374985
+    },
+    {
+      "target_scale": "raw",
+      "n_scored": 59,
+      "months_identical_to_prior_mean": 45,
+      "prior_mean_only_pct": 45.642396808837994,
+      "tree_plus_prior_mean_pct": 43.34695615519648,
+      "tree_tie_averaged_pct": 29.725504440284283,
+      "delta_tree_vs_prior_mean_pp": -2.295440653641514
+    }
+  ],
+  "hedge_tie_summary": {
+    "n_scored": 59,
+    "months_single_leader": 16,
+    "months_w1_sole_leader": 13,
+    "months_tied_leaders": 43,
+    "months_tied_same_set": 40,
+    "months_tied_competing_sets": 3,
+    "competing_set_cycles": [
+      "2020-10",
+      "2020-12",
+      "2024-05"
+    ],
+    "n_priority_orders": 720,
+    "min_order_pct": 41.3137,
+    "max_order_pct": 45.0609,
+    "published_order_pct": 44.9712,
+    "tied_leader_equal_avg_pct": 43.7993
+  },
   "storm_week_slot_audit": [
     {
       "fips": "44007",
@@ -2439,6 +3028,72 @@
       "longest_repeated_peak_slots": 1,
       "peak_slots_total": 1,
       "peak_ch_share_pct": 2.3519711500422673
+    },
+    {
+      "fips": "33011",
+      "state": "NH",
+      "county": "Hillsborough",
+      "cycle": "2020-12",
+      "week_ch": 235495.5,
+      "week_peak": 10864.0,
+      "numeric_slots": 418,
+      "blank_slots": 0,
+      "absent_slots": 254,
+      "longest_absent_slots": 44,
+      "longest_absent_hours": 11.0,
+      "absent_run_before_count": 1.0,
+      "absent_run_after_count": 14.0,
+      "longest_blank_slots": 0,
+      "longest_blank_hours": 0.0,
+      "blank_run_before_count": null,
+      "blank_run_after_count": null,
+      "longest_repeated_peak_slots": 1,
+      "peak_slots_total": 1,
+      "peak_ch_share_pct": 1.1533129083145963
+    },
+    {
+      "fips": "44007",
+      "state": "RI",
+      "county": "Providence",
+      "cycle": "2020-10",
+      "week_ch": 203191.75,
+      "week_peak": 33212.0,
+      "numeric_slots": 369,
+      "blank_slots": 0,
+      "absent_slots": 303,
+      "longest_absent_slots": 89,
+      "longest_absent_hours": 22.25,
+      "absent_run_before_count": 71.0,
+      "absent_run_after_count": 1.0,
+      "longest_blank_slots": 0,
+      "longest_blank_hours": 0.0,
+      "blank_run_before_count": null,
+      "blank_run_after_count": null,
+      "longest_repeated_peak_slots": 1,
+      "peak_slots_total": 1,
+      "peak_ch_share_pct": 4.086287952143726
+    },
+    {
+      "fips": "44007",
+      "state": "RI",
+      "county": "Providence",
+      "cycle": "2025-07",
+      "week_ch": 186989.5,
+      "week_peak": 21067.0,
+      "numeric_slots": 488,
+      "blank_slots": 39,
+      "absent_slots": 145,
+      "longest_absent_slots": 44,
+      "longest_absent_hours": 11.0,
+      "absent_run_before_count": 2369.0,
+      "absent_run_after_count": 21067.0,
+      "longest_blank_slots": 39,
+      "longest_blank_hours": 9.75,
+      "blank_run_before_count": 21067.0,
+      "blank_run_after_count": 7302.0,
+      "longest_repeated_peak_slots": 15,
+      "peak_slots_total": 15,
+      "peak_ch_share_pct": 42.24903002575011
     }
   ]
 }

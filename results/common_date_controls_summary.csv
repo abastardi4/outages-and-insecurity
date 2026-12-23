@@ -1,0 +1,4 @@
+calendar,description,shared_train_counts,n_test_scored,selected_ch,denominator_ch,coverage_pct,excl_2024_04_pct,net_diff_vs_state_ch,april_2024_diff_vs_state_ch,april_2024_share_of_diff_pct
+common_day_1,First of month in all states,10/17/26/36/46,59,2416968.0,5434446.75,44.474959663557286,43.670164422044124,-33149.75,0.0,-0.0
+state_schedule,"State SNAP schedule (RI/VT 1st, NH 5th)",10/17/26/36/46,59,2450117.75,5434446.75,45.08495275991066,44.57560894334647,0.0,0.0,
+common_day_5,Fifth of month in all states,10/17/26/36/46,59,2720537.0,5434446.75,50.06097446810018,44.78889531521111,270419.25,262610.5,97.11235424253266
