@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import combinations
 
 import numpy as np
 import pandas as pd
@@ -13,6 +14,7 @@ from snap_outage.optimization import (
     choose_all_rules,
     choose_primary_lists,
     compute_oracle,
+    solve_gamma_robust_milp,
 )
 
 
@@ -600,6 +602,7 @@ def paired_month_deletion_sensitivity(
             "mode": mode,
             "in_train": in_train,
             "in_test": in_test,
+            "no_op": bool((not in_train) and (not in_test)),
             "n_scored_months": n_scored,
             "first_week_only_pct": w1_pct,
             "all_four_weeks_pct": all4_pct,
@@ -746,6 +749,14 @@ def cross_week_prediction_matrix(
             }
         )
     matrix_4x4_df = pd.DataFrame(mat_rows)
+    all4_ref = matrix_4x4_df.set_index("predictor").loc["All four weeks"]
+    for tw in (1, 2, 3, 4):
+        matrix_4x4_df[f"vs_all4_on_w{tw}_pp"] = (
+            matrix_4x4_df[f"future_w{tw}_pct"] - float(all4_ref[f"future_w{tw}_pct"])
+        )
+    matrix_4x4_df["contrast_vs_all4_pp"] = matrix_4x4_df["vs_all4_on_w1_pp"] - (
+        matrix_4x4_df[["vs_all4_on_w2_pp", "vs_all4_on_w3_pp", "vs_all4_on_w4_pp"]].mean(axis=1)
+    )
     return w1_controls_df, matrix_4x4_df
 
 
@@ -902,3 +913,547 @@ def common_calendar_screening_comparison(
         )
         .reset_index(drop=True)
     )
+
+
+def common_date_calendar_controls(
+    weeks_multiyear: pd.DataFrame,
+    common_date_df: pd.DataFrame,
+    focus_fips: list[str] | pd.Index,
+    k: int = 3,
+    eval_years: list[int] | None = None,
+    county_labels: dict[str, str] | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Compare state-specific SNAP historical ranking against common-1st and common-5th calendars.
+
+    Uses one shared complete training-month mask across all three historical calendars,
+    always evaluating on the exact same 59 study-defined SNAP issuance weeks and denominator.
+    """
+    if eval_years is None:
+        eval_years = [2021, 2022, 2023, 2024, 2025]
+
+    ordered_fips = sorted(pd.Index(focus_fips).astype(str).unique())
+    sub = weeks_multiyear[weeks_multiyear["fips"].isin(ordered_fips)].copy()
+    mat = sub.pivot(index="cycle", columns=["week", "fips"], values="week_ch").sort_index()
+    w_complete_4 = mat.dropna().index
+
+    cd = common_date_df[common_date_df["fips"].isin(ordered_fips)].copy()
+    cd["fips"] = cd["fips"].astype(str).str.zfill(5)
+
+    cal_cols = {
+        "common_day_1": "common_day_1_w1_ch",
+        "state_schedule": "state_schedule_w1_ch",
+        "common_day_5": "common_day_5_w1_ch",
+    }
+    pivots = {
+        name: cd.pivot(index="cycle", columns="fips", values=col)
+        .reindex(columns=ordered_fips)
+        .sort_index()
+        for name, col in cal_cols.items()
+    }
+
+    # Single shared eligible training mask across all three calendars
+    shared_train_idx = w_complete_4
+    for p in pivots.values():
+        shared_train_idx = shared_train_idx.intersection(p.dropna().index)
+
+    detail_rows = []
+    picks_by_cal_yr: dict[tuple[str, int], list[str]] = {}
+    test_frames: dict[int, pd.DataFrame] = {}
+
+    for yr in eval_years:
+        te = mat[1].reindex(columns=ordered_fips).loc[f"{yr - 1}-10" : f"{yr}-09"].dropna()
+        test_frames[yr] = te
+        denom_yr = float(te.to_numpy().sum())
+        for cal_name, p in pivots.items():
+            hist = p.loc[shared_train_idx].loc[: f"{yr - 1}-08"]
+            sel = _top_k_from_scores(hist.sum(), k)
+            picks_by_cal_yr[(cal_name, yr)] = sel
+            num_yr = float(te[sel].to_numpy().sum())
+            detail_rows.append(
+                {
+                    "calendar": cal_name,
+                    "eval_year": f"FY{yr}",
+                    "n_train_shared": int(len(hist)),
+                    "n_test_scored": int(len(te)),
+                    "selected_fips": "|".join(sel),
+                    "selected_counties": _format_counties(sel, county_labels),
+                    "selected_ch": num_yr,
+                    "eligible_total_ch": denom_yr,
+                    "coverage_pct": 100.0 * num_yr / denom_yr,
+                }
+            )
+
+    month_rows = []
+    for yr in eval_years:
+        te = test_frames[yr]
+        for cyc, row in te.iterrows():
+            c_state = float(row[picks_by_cal_yr[("state_schedule", yr)]].sum())
+            c_day1 = float(row[picks_by_cal_yr[("common_day_1", yr)]].sum())
+            c_day5 = float(row[picks_by_cal_yr[("common_day_5", yr)]].sum())
+            month_rows.append(
+                {
+                    "cycle": str(cyc),
+                    "eval_year": f"FY{yr}",
+                    "eligible_total_ch": float(row.sum()),
+                    "state_schedule_ch": c_state,
+                    "common_day_1_ch": c_day1,
+                    "common_day_5_ch": c_day5,
+                    "common_day_5_minus_state_ch": c_day5 - c_state,
+                    "common_day_1_minus_state_ch": c_day1 - c_state,
+                }
+            )
+
+    detail_df = pd.DataFrame(detail_rows)
+    by_month_df = pd.DataFrame(month_rows)
+    total_den = float(by_month_df["eligible_total_ch"].sum())
+    no_apr = by_month_df[by_month_df["cycle"] != "2024-04"]
+    den_no_apr = float(no_apr["eligible_total_ch"].sum())
+
+    train_counts_str = "/".join(
+        str(int(x))
+        for x in detail_df[detail_df["calendar"] == "state_schedule"]["n_train_shared"].tolist()
+    )
+    state_ch_tot = float(by_month_df["state_schedule_ch"].sum())
+    state_apr = float(by_month_df.loc[by_month_df["cycle"] == "2024-04", "state_schedule_ch"].sum())
+
+    summary_rows = []
+    for cal_name, label, col_m in [
+        ("common_day_1", "First of month in all states", "common_day_1_ch"),
+        ("state_schedule", "State SNAP schedule (RI/VT 1st, NH 5th)", "state_schedule_ch"),
+        ("common_day_5", "Fifth of month in all states", "common_day_5_ch"),
+    ]:
+        ch_tot = float(by_month_df[col_m].sum())
+        ch_no_apr = float(no_apr[col_m].sum())
+        net_vs_state = ch_tot - state_ch_tot
+        apr_vs_state = float(by_month_df.loc[by_month_df["cycle"] == "2024-04", col_m].sum()) - state_apr
+        apr_share = (
+            100.0 * apr_vs_state / net_vs_state if abs(net_vs_state) > 1e-9 else np.nan
+        )
+        summary_rows.append(
+            {
+                "calendar": cal_name,
+                "description": label,
+                "shared_train_counts": train_counts_str,
+                "n_test_scored": int(len(by_month_df)),
+                "selected_ch": ch_tot,
+                "denominator_ch": total_den,
+                "coverage_pct": 100.0 * ch_tot / total_den,
+                "excl_2024_04_pct": 100.0 * ch_no_apr / den_no_apr,
+                "net_diff_vs_state_ch": net_vs_state,
+                "april_2024_diff_vs_state_ch": apr_vs_state,
+                "april_2024_share_of_diff_pct": apr_share,
+            }
+        )
+    summary_df = pd.DataFrame(summary_rows)
+    return summary_df, detail_df, by_month_df
+
+
+def build_cycle_eligibility_table(
+    weeks_multiyear: pd.DataFrame,
+    focus_fips: list[str] | pd.Index,
+    all_fips: list[str] | pd.Index,
+) -> pd.DataFrame:
+    """Build per-cycle eligibility audit separating 15-county vs. 29-county train and test masks."""
+    f15 = sorted(pd.Index(focus_fips).astype(str).unique())
+    f29 = sorted(pd.Index(all_fips).astype(str).unique())
+    mat = (
+        weeks_multiyear[weeks_multiyear["fips"].isin(f29)]
+        .pivot(index="cycle", columns=["week", "fips"], values="week_ch")
+        .sort_index()
+    )
+    rows = []
+    for cyc in mat.index:
+        def _missing(fips_sub: list[str], weeks_req: list[int]) -> list[str]:
+            miss = []
+            for f in fips_sub:
+                if any(pd.isna(mat.loc[cyc, (w, f)]) for w in weeks_req):
+                    miss.append(f)
+            return miss
+
+        m_tr15 = _missing(f15, [1, 2, 3, 4])
+        m_te15 = _missing(f15, [1])
+        m_tr29 = _missing(f29, [1, 2, 3, 4])
+        m_te29 = _missing(f29, [1])
+        rows.append(
+            {
+                "cycle": str(cyc),
+                "train_complete_15": len(m_tr15) == 0,
+                "test_complete_15": len(m_te15) == 0,
+                "train_complete_29": len(m_tr29) == 0,
+                "test_complete_29": len(m_te29) == 0,
+                "missing_train_15_fips": "|".join(m_tr15),
+                "missing_test_15_fips": "|".join(m_te15),
+                "missing_train_29_fips": "|".join(m_tr29),
+                "missing_test_29_fips": "|".join(m_te29),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def _select_annual_lists_from_mask(
+    mat_15: pd.DataFrame,
+    train_cycles_allowed: pd.Index,
+    k: int,
+    eval_years: list[int],
+) -> dict[tuple[int, str], tuple[list[str], int]]:
+    """Pure selector: consumes ONLY allowed training cycles and 15-county history."""
+    out: dict[tuple[int, str], tuple[list[str], int]] = {}
+    for yr in eval_years:
+        tr = mat_15.loc[mat_15.index.isin(train_cycles_allowed)].loc[: f"{yr - 1}-08"]
+        fw = tr[1]
+        all4 = tr[1] + tr[2] + tr[3] + tr[4]
+        picks = {
+            "First week only": _top_k_from_scores(fw.sum(), k),
+            "All four weeks": _top_k_from_scores(all4.sum(), k),
+            "Omit largest month": solve_gamma_robust_milp(fw, k=k, gamma=1).selected_fips,
+        }
+        for rule, sel in picks.items():
+            out[(yr, rule)] = (sel, int(len(tr)))
+    return out
+
+
+def _score_frozen_annual_lists(
+    w1_15: pd.DataFrame,
+    test_cycles_allowed: pd.Index,
+    frozen_picks: dict[tuple[int, str], tuple[list[str], int]],
+    eval_years: list[int],
+    train_pool: int,
+    test_pool: int,
+    county_labels: dict[str, str] | None = None,
+) -> list[dict[str, object]]:
+    """Pure scorer: evaluates frozen annual selections on an explicit test mask."""
+    rows = []
+    for yr in eval_years:
+        te = w1_15.loc[w1_15.index.isin(test_cycles_allowed)].loc[f"{yr - 1}-10" : f"{yr}-09"]
+        den = float(te.to_numpy().sum())
+        for rule in ("First week only", "All four weeks", "Omit largest month"):
+            sel, n_tr = frozen_picks[(yr, rule)]
+            num = float(te[sel].to_numpy().sum())
+            rows.append(
+                {
+                    "train_availability_pool": train_pool,
+                    "test_availability_pool": test_pool,
+                    "eval_year": f"FY{yr}",
+                    "rule": rule,
+                    "n_train": n_tr,
+                    "n_test": int(len(te)),
+                    "selected_fips": "|".join(sel),
+                    "selected_fips_sorted": "|".join(sorted(sel)),
+                    "selected_counties_sorted": _format_counties(sorted(sel), county_labels),
+                    "selected_ch": num,
+                    "denominator_ch": den,
+                    "coverage_pct": 100.0 * num / den,
+                }
+            )
+    return rows
+
+
+def eligibility_crossover_audit(
+    weeks_multiyear: pd.DataFrame,
+    focus_fips: list[str] | pd.Index,
+    all_fips: list[str] | pd.Index,
+    k: int = 3,
+    eval_years: list[int] | None = None,
+    county_labels: dict[str, str] | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """2x2 crossover separating training-history availability from test-date availability.
+
+    Always restricts candidate selection AND scoring denominator strictly to the 15 screened counties.
+    """
+    if eval_years is None:
+        eval_years = [2021, 2022, 2023, 2024, 2025]
+
+    f15 = sorted(pd.Index(focus_fips).astype(str).unique())
+    elig = build_cycle_eligibility_table(weeks_multiyear, f15, all_fips).set_index("cycle")
+    mat_15 = (
+        weeks_multiyear[weeks_multiyear["fips"].isin(f15)]
+        .pivot(index="cycle", columns=["week", "fips"], values="week_ch")
+        .reindex(columns=pd.MultiIndex.from_product([[1, 2, 3, 4], f15]))
+        .sort_index()
+    )
+    w1_15 = mat_15[1]
+
+    train_masks = {
+        15: elig.index[elig["train_complete_15"]],
+        29: elig.index[elig["train_complete_29"]],
+    }
+    test_masks = {
+        15: elig.index[elig["test_complete_15"]],
+        29: elig.index[elig["test_complete_29"]],
+    }
+
+    # Selector runs ONLY once per training availability mask (independent of test mask)
+    frozen_by_train = {
+        tr_pool: _select_annual_lists_from_mask(mat_15, tr_idx, k, eval_years)
+        for tr_pool, tr_idx in train_masks.items()
+    }
+
+    pick_rows = []
+    for tr_pool in (15, 29):
+        for te_pool in (15, 29):
+            pick_rows.extend(
+                _score_frozen_annual_lists(
+                    w1_15,
+                    test_masks[te_pool],
+                    frozen_by_train[tr_pool],
+                    eval_years,
+                    tr_pool,
+                    te_pool,
+                    county_labels=county_labels,
+                )
+            )
+    picks_df = pd.DataFrame(pick_rows)
+    grouped = (
+        picks_df.groupby(["train_availability_pool", "test_availability_pool", "rule"], as_index=False)
+        .agg(
+            n_scored=("n_test", "sum"),
+            selected_ch=("selected_ch", "sum"),
+            denominator_ch=("denominator_ch", "sum"),
+        )
+    )
+    grouped["pooled_coverage_pct"] = 100.0 * grouped["selected_ch"] / grouped["denominator_ch"]
+    summary_wide = (
+        grouped.pivot(
+            index=["train_availability_pool", "test_availability_pool", "n_scored", "denominator_ch"],
+            columns="rule",
+            values="pooled_coverage_pct",
+        )
+        .reset_index()
+        .rename(
+            columns={
+                "First week only": "first_week_only_pct",
+                "All four weeks": "all_four_weeks_pct",
+                "Omit largest month": "gamma1_robust_pct",
+            }
+        )
+    )
+    summary_wide.columns.name = None
+    return summary_wide, picks_df
+
+
+def rolling_5yr_decision_diagnostics(
+    weeks_multiyear: pd.DataFrame,
+    weeks_midnight: pd.DataFrame,
+    focus_fips: list[str] | pd.Index,
+    k: int = 3,
+    eval_years: list[int] | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Headline 5-year capacity sweep (k=1..5), lookback/clock/threshold diagnostics, and 1,711 eval pairs."""
+    if eval_years is None:
+        eval_years = [2021, 2022, 2023, 2024, 2025]
+
+    f15 = sorted(pd.Index(focus_fips).astype(str).unique())
+
+    def _pivot_15(df: pd.DataFrame, field: str = "week_ch") -> pd.DataFrame:
+        return (
+            df[df["fips"].isin(f15)]
+            .pivot(index="cycle", columns=["week", "fips"], values=field)
+            .reindex(columns=pd.MultiIndex.from_product([[1, 2, 3, 4], f15]))
+            .sort_index()
+        )
+
+    mat = _pivot_15(weeks_multiyear, "week_ch")
+    counts = _pivot_15(weeks_multiyear, "week_n")
+    mat_mid = _pivot_15(weeks_midnight, "week_ch")
+
+    def _eval_spec(
+        panel_mat: pd.DataFrame,
+        k_val: int = 3,
+        lookback: int | None = None,
+        min_slots: int = 1,
+        cnt_mat: pd.DataFrame | None = None,
+        label: str = "baseline",
+    ) -> tuple[dict[str, object], pd.DataFrame]:
+        use_mat = panel_mat if (cnt_mat is None or min_slots <= 1) else panel_mat.where(cnt_mat >= min_slots)
+        tr_all = use_mat.dropna()
+        te_all = use_mat[1].dropna()
+
+        m_rows = []
+        n_trains = []
+        years_diff = 0
+        for yr in eval_years:
+            hist = tr_all.loc[: f"{yr - 1}-08"]
+            if lookback is not None:
+                hist = hist.tail(lookback)
+            n_trains.append(int(len(hist)))
+            te = te_all.loc[f"{yr - 1}-10" : f"{yr}-09"]
+            w1_sel = _top_k_from_scores(hist[1].sum(), k_val)
+            all4_sel = _top_k_from_scores((hist[1] + hist[2] + hist[3] + hist[4]).sum(), k_val)
+            if set(w1_sel) != set(all4_sel):
+                years_diff += 1
+            for cyc, row in te.iterrows():
+                m_rows.append(
+                    {
+                        "cycle": str(cyc),
+                        "eval_year": f"FY{yr}",
+                        "w1_ch": float(row[w1_sel].sum()),
+                        "all4_ch": float(row[all4_sel].sum()),
+                        "den_ch": float(row.sum()),
+                    }
+                )
+        mdf = pd.DataFrame(m_rows)
+        den = float(mdf["den_ch"].sum())
+        w1_p = 100.0 * float(mdf["w1_ch"].sum()) / den
+        a4_p = 100.0 * float(mdf["all4_ch"].sum()) / den
+        w1_mm = float((100.0 * mdf["w1_ch"] / mdf["den_ch"]).mean())
+        a4_mm = float((100.0 * mdf["all4_ch"] / mdf["den_ch"]).mean())
+        diffs = mdf["w1_ch"] - mdf["all4_ch"]
+        rec = {
+            "scenario": label,
+            "k": int(k_val),
+            "n_test_scored": int(len(mdf)),
+            "train_counts": "/".join(map(str, n_trains)),
+            "years_differ": int(years_diff),
+            "w1_pooled_pct": w1_p,
+            "all4_pooled_pct": a4_p,
+            "pooled_gap_pp": w1_p - a4_p,
+            "w1_mean_monthly_pct": w1_mm,
+            "all4_mean_monthly_pct": a4_mm,
+            "mean_monthly_gap_pp": w1_mm - a4_mm,
+            "months_w1_ahead": int((diffs > 1e-9).sum()),
+            "months_w1_behind": int((diffs < -1e-9).sum()),
+            "months_tied": int((diffs.abs() <= 1e-9).sum()),
+        }
+        return rec, mdf
+
+    # 1. Headline 5-year capacity sweep k = 1..5
+    cap_rows = []
+    base_monthly: pd.DataFrame | None = None
+    for kv in range(1, 6):
+        rec, mdf = _eval_spec(mat, k_val=kv, label=f"capacity_{kv}")
+        cap_rows.append(rec)
+        if kv == k:
+            base_monthly = mdf
+    capacity_df = pd.DataFrame(cap_rows)
+
+    # 2. Lookback caps, midnight clock, and minimum numeric-slot threshold
+    diag_rows = []
+    for lb in (6, 10, 12, 18, 24, 30, 36, 42, 48):
+        rec, _ = _eval_spec(mat, k_val=k, lookback=lb, label=f"lookback_last_{lb}")
+        diag_rows.append(rec)
+    rec_mid, _ = _eval_spec(mat_mid, k_val=k, label="midnight_anchor")
+    diag_rows.append(rec_mid)
+    for thr in (2, 4, 8):
+        rec_thr, _ = _eval_spec(
+            mat, k_val=k, min_slots=thr, cnt_mat=counts, label=f"min_{thr}_slots_per_week"
+        )
+        diag_rows.append(rec_thr)
+    diagnostics_df = pd.DataFrame(diag_rows)
+
+    # 3. Exhaustive pairs of evaluation months removed simultaneously with fixed annual lists
+    if base_monthly is None:
+        raise RuntimeError("Baseline monthly table missing for pairwise deletion audit")
+    bm = base_monthly.copy()
+    bm["diff_ch"] = bm["w1_ch"] - bm["all4_ch"]
+    tot_diff = float(bm["diff_ch"].sum())
+    tot_den = float(bm["den_ch"].sum())
+    pair_rows = []
+    cycles_arr = bm["cycle"].tolist()
+    diff_arr = bm["diff_ch"].to_numpy(dtype=float)
+    den_arr = bm["den_ch"].to_numpy(dtype=float)
+    for i, j in combinations(range(len(bm)), 2):
+        rem_diff = tot_diff - diff_arr[i] - diff_arr[j]
+        rem_den = tot_den - den_arr[i] - den_arr[j]
+        d_pp = 100.0 * rem_diff / rem_den
+        pair_rows.append(
+            {
+                "cycle_a": cycles_arr[i],
+                "cycle_b": cycles_arr[j],
+                "diff_w1_minus_all4_pp": d_pp,
+                "reversal": bool(d_pp < 0.0),
+            }
+        )
+    paired_two_df = pd.DataFrame(pair_rows).sort_values("diff_w1_minus_all4_pp").reset_index(drop=True)
+    return capacity_df, diagnostics_df, paired_two_df
+
+
+def state_matched_screen_benchmark(
+    weeks_multiyear: pd.DataFrame,
+    ref_df: pd.DataFrame,
+    focus_fips: list[str] | pd.Index,
+    k: int = 3,
+    eval_years: list[int] | None = None,
+) -> pd.DataFrame:
+    """Exhaustively benchmark all 2,059,200 state-matched 15-county screens on the 52-month calendar."""
+    if eval_years is None:
+        eval_years = [2021, 2022, 2023, 2024, 2025]
+
+    ref_idx = ref_df.set_index("fips")
+    all29 = sorted(ref_idx.index.astype(str).tolist())
+    focus_set = set(pd.Index(focus_fips).astype(str))
+    mat29 = (
+        weeks_multiyear[weeks_multiyear["fips"].isin(all29)]
+        .pivot(index="cycle", columns=["week", "fips"], values="week_ch")
+        .reindex(columns=pd.MultiIndex.from_product([[1, 2, 3, 4], all29]))
+        .sort_index()
+    )
+
+    state_counts = {
+        st: sum(1 for f in focus_set if ref_idx.at[f, "state"] == st)
+        for st in ("NH", "RI", "VT")
+    }
+
+    def _state_masks(state: str, take: int) -> np.ndarray:
+        idx = [i for i, f in enumerate(all29) if ref_idx.at[f, "state"] == state]
+        return np.array(
+            [sum(1 << i for i in sel) for sel in combinations(idx, take)],
+            dtype=np.int64,
+        )
+
+    nh_m = _state_masks("NH", state_counts["NH"])
+    ri_m = _state_masks("RI", state_counts["RI"])
+    vt_m = _state_masks("VT", state_counts["VT"])
+    groups = (nh_m[:, None, None] | ri_m[None, :, None] | vt_m[None, None, :]).reshape(-1)
+    actual_mask = sum(1 << all29.index(f) for f in focus_set)
+    is_actual = groups == actual_mask
+    if int(is_actual.sum()) != 1:
+        raise RuntimeError("Actual screened cohort not found uniquely among state-matched subsets")
+
+    prov_bit = 1 << all29.index("44007")
+    has_prov = (groups & prov_bit) != 0
+
+    rows = []
+    for rule_name, use_w1 in [("First week only", True), ("All four weeks", False)]:
+        num = np.zeros(len(groups), dtype=np.float64)
+        den = 0.0
+        for yr in eval_years:
+            hist = mat29.loc[: f"{yr - 1}-08"].dropna()
+            te = mat29[1].loc[f"{yr - 1}-10" : f"{yr}-09"].dropna()
+            score = hist[1].sum() if use_w1 else (hist[1] + hist[2] + hist[3] + hist[4]).sum()
+            ordered = _top_k_from_scores(score, len(all29))
+            totals = te.sum()
+            den += float(totals.sum())
+            slots = np.zeros(len(groups), dtype=np.int8)
+            for f in ordered:
+                bit = 1 << all29.index(f)
+                pick = ((groups & bit) != 0) & (slots < k)
+                num += pick * float(totals[f])
+                slots += pick
+                if int(slots.min()) == k:
+                    break
+
+        ref_num = float(num[is_actual][0])
+        for grp_label, mask in [
+            ("all_same_state_counts", np.ones(len(groups), dtype=bool)),
+            ("containing_providence", has_prov),
+        ]:
+            vals = num[mask]
+            n_tot = int(len(vals))
+            n_higher = int((vals > ref_num + 1e-9).sum())
+            n_same = int((np.abs(vals - ref_num) <= 1e-9).sum())
+            n_lower = n_tot - n_higher - n_same
+            rows.append(
+                {
+                    "rule": rule_name,
+                    "benchmark_pool": grp_label,
+                    "n_groups": n_tot,
+                    "actual_screen_all29_pct": 100.0 * ref_num / den,
+                    "median_group_all29_pct": 100.0 * float(np.median(vals)) / den,
+                    "n_higher": n_higher,
+                    "n_same": n_same,
+                    "n_lower": n_lower,
+                    "pct_groups_higher": 100.0 * n_higher / n_tot,
+                    "denominator_all29_ch": den,
+                }
+            )
+    return pd.DataFrame(rows)

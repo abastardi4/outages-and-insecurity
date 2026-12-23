@@ -31,6 +31,9 @@ FOOD_URL = (
     "https://www.countyhealthrankings.org/sites/default/files/media/document/"
     "analytic_supplement_20260325%5B1%5D.csv"
 )
+CHR_MARCH_2026_SHA256 = (
+    "ba5a8f9565b65afcf103c721f7b0603525ec9fa661d390a1fee229fd1ac1aa91"
+)
 
 # Regular monthly SNAP issuance schedule (single statewide date per state)
 SNAP_ISSUE_DAY: dict[str, int] = {"NH": 5, "RI": 1, "VT": 1}

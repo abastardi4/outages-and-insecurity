@@ -1,0 +1,12 @@
+# Exact tested reference environment for reproducing committed ML and OR outputs
+# Interpreter: Python 3.14.0 (macOS arm64; verified cross-platform on Linux Python 3.14.0)
+# Note: Annual OR optimization tables reproduce across Python 3.10-3.14 and scikit-learn 1.7-1.10;
+#       monthly decision-tree predictions depend on scikit-learn >= 1.8.0 (see docs/findings.md).
+gurobipy==14.0.0
+matplotlib==3.10.7
+numpy==2.3.5
+pandas==2.3.3
+pytest==9.0.3
+scikit-learn==1.8.0
+scipy==1.17.1
+tzdata==2025.2

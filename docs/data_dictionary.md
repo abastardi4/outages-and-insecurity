@@ -29,11 +29,11 @@ ORNL's `coverage_history.csv` reports state-level minimum and maximum utility co
 
 ### County Food Insecurity (County Health Rankings & Roadmaps)
 - **Source:** [March 2026 Supplemental Analytic CSV](https://www.countyhealthrankings.org/sites/default/files/media/document/analytic_supplement_20260325%5B1%5D.csv) and [Codebook](https://www.countyhealthrankings.org/sites/default/files/media/document/Analytic_Dataset_Codebook_Supplemental_Release_20260325%5B1%5D.pdf).
-- **Verified SHA-256:** Recorded in [data/reference/reference_provenance.json](../data/reference/reference_provenance.json) by `python -m snap_outage.cli rebuild-reference`.
-- **Fields used:** `fipscode`, `state`, `county`, and `v139_rawvalue` $\times 100$ rounded to 0.1 percentage points (Feeding America's modeled 2023 all-age food-insecurity rate). State rows `33000`, `44000`, and `50000` supply the state benchmarks (`NH: 10.7%`, `RI: 12.3%`, `VT: 12.2%`). Two counties (`Merrimack, NH` and `Washington, VT`) equal their state benchmark and are placed in the at-or-below group.
+- **Verified frozen SHA-256:** `ba5a8f9565b65afcf103c721f7b0603525ec9fa661d390a1fee229fd1ac1aa91` (verified against `CHR_MARCH_2026_SHA256` during `rebuild-reference` and recorded in [data/reference/reference_provenance.json](../data/reference/reference_provenance.json)).
+- **Fields used:** `fipscode`, `state`, `county`, and `v139_rawvalue` $\times 100$ rounded to 0.1 percentage points (Feeding America's modeled 2023 all-age food-insecurity rate). State rows `33000`, `44000`, and `50000` supply the state benchmarks (`NH: 10.7%`, `RI: 12.3%`, `VT: 12.2%`). Two counties (`Merrimack, NH` and `Washington, VT`) equal their state benchmark and belong to the at-or-below group.
 
 ### SNAP Issuance Schedule and Context
-- **Regular issuance dates:** [USDA Monthly Issuance Schedule — All States](https://www.fna.usda.gov/sites/default/files/resource-files/Monthly-Issuance-Schedule-All-States.pdf) (NH: 5th; RI: 1st; VT: 1st) and [NH DHHS Form 800a, p. 5](https://www.dhhs.nh.gov/sites/g/files/ehbemt476/files/documents2/bfa-form-800a-bfa-programs-and-services-guide.pdf#page=5) (6:00 a.m. deposit time).
+- **Regular issuance dates:** [USDA Monthly Issuance Schedule — All States](https://www.fna.usda.gov/sites/default/files/resource-files/Monthly-Issuance-Schedule-All-States.pdf) (NH p. 22: 5th; RI p. 38: 1st; VT p. 42: 1st) and [NH DHHS Form 800a, p. 5](https://www.dhhs.nh.gov/sites/g/files/ehbemt476/files/documents2/bfa-form-800a-bfa-programs-and-services-guide.pdf#page=5) (6:00 a.m. deposit time).
 - **Pandemic emergency allotment end:** [Rhode Island DHS Notice](https://dhs.ri.gov/press-releases/ri-dhs-announces-federal-government-will-end-covid-19-snap-emergency-allotments?language=en) (return to regular-only issuance in March 2023).
 - **Motivating context only (never used in calculations):** [USDA FY 2022 Redemption Study, Table B.16](https://fns-prod.azureedge.us/sites/default/files/resource-files/snap-benefit-redemption-fy22-appendices-atoe.pdf#page=149) (7-day redemption: NH 46.4%, RI 44.8%, VT 58.4%, U.S. 56.3%); [Rhode Island Energy 2025 Electric Service Quality Report, p. 16](https://ripuc.ri.gov/sites/g/files/xkgbur841/files/2026-05/3628-NECO%202025%20Electric%20SQ%20Results%20-%20PUC%205-1-2026.pdf#page=16) (contextual documentation of the July 3–6, 2025 storm).
 
@@ -41,7 +41,7 @@ ORNL's `coverage_history.csv` reports state-level minimum and maximum utility co
 
 ## 2. Processed County-Week Column Definitions
 
-Every file in `data/processed/` shares the exact 23-column schema keyed on `(fips, cycle, week)`:
+Every county-week panel in `data/processed/` shares the exact 23-column schema keyed on `(fips, cycle, week)`:
 
 | Column | Meaning |
 |---|---|
@@ -55,6 +55,8 @@ Every file in `data/processed/` shares the exact 23-column schema keyed on `(fip
 | `day1_peak`, `week_peak`, `day1_last_hour_ch` | Peak snapshot counts and final hour of day 1 customer-hours |
 | `matched4`, `matched72` | True when all four weeks (or all four 72-hour windows) in that county-cycle have $\ge 1$ numeric reading |
 
+`data/processed/common_date_windows_2019_2025.csv` is keyed on `(fips, cycle)` with `state_schedule_w1_ch` (exact match to `county_weeks_2019_2025.csv` Week 1), `common_day_1_w1_ch` (1st of month in all states, 6 a.m. ET), and `common_day_5_w1_ch` (5th of month in all states, 6 a.m. ET).
+
 ---
 
 ## 3. Table Inventory
@@ -66,28 +68,29 @@ Every file in `data/processed/` shares the exact 23-column schema keyed on `(fip
 | [data/reference/county_food_insecurity.csv](../data/reference/county_food_insecurity.csv) | 29 | 29 NH/RI/VT counties with CHR 2023 food insecurity, state benchmark, issuance day, and static 2022 ORNL `MCC.csv` accounts |
 | [data/reference/eagle_i_coverage_nh_ri_vt.csv](../data/reference/eagle_i_coverage_nh_ri_vt.csv) | 15 | ORNL state utility coverage history (2018–2022 only) for NH, RI, and VT |
 | [data/reference/eagle_i_dqi_fema1.csv](../data/reference/eagle_i_dqi_fema1.csv) | 5 | ORNL Data Quality Index (2018–2022) for FEMA Region 1 |
-| [data/reference/storm_week_slot_audit.csv](../data/reference/storm_week_slot_audit.csv) | 13 | Quarter-hour slot completeness, absent/blank runs, bracketing counts, and repeated peak runs for the largest W1 storm weeks (incl. Providence Jul 2025) |
-| [data/reference/reference_provenance.json](../data/reference/reference_provenance.json) | — | MD5 digests for ORNL supplements and SHA-256 digest for the CHR March 2026 CSV |
+| [data/reference/storm_week_slot_audit.csv](../data/reference/storm_week_slot_audit.csv) | 13 | Quarter-hour slot completeness, consecutive & total absent/blank slots, bracketing counts, and repeated peak runs for the top 12 W1 county-weeks plus focal Providence Jul 2025 |
+| [data/reference/reference_provenance.json](../data/reference/reference_provenance.json) | — | Verified MD5 digests for ORNL supplements and verified SHA-256 digest for the CHR March 2026 CSV |
 | [data/processed/county_weeks_2023_2025.csv](../data/processed/county_weeks_2023_2025.csv) | 2,784 | Two-year regular-SNAP panel (Oct 2023 – Sep 2025, 6 a.m. ET; 418,373 full / 416,959 matched snapshots; 685 matched cycles) |
 | [data/processed/county_weeks_2023_2025_midnight.csv](../data/processed/county_weeks_2023_2025_midnight.csv) | 2,784 | Midnight-anchor (`anchor = 0`) two-year sensitivity panel |
 | [data/processed/county_weeks_2019_2025.csv](../data/processed/county_weeks_2019_2025.csv) | 8,352 | Six-year panel (Oct 2019 – Sep 2025, 6 a.m. ET; 1,173,130 full / 1,167,769 matched snapshots; 2,045 matched cycles) |
 | [data/processed/county_weeks_2019_2025_midnight.csv](../data/processed/county_weeks_2019_2025_midnight.csv) | 8,352 | Midnight-anchor (`anchor = 0`) six-year sensitivity panel |
+| [data/processed/common_date_windows_2019_2025.csv](../data/processed/common_date_windows_2019_2025.csv) | 2,088 | Common-1st, state-SNAP, and common-5th 168-hour first-week totals (6 a.m. ET) across 29 counties × 72 cycles |
 
 ### Saved Analysis Tables (`results/`)
 
 | File(s) | Meaning |
 |---|---|
-| `state_timing_2yr.csv`, `state_timing_6yr.csv` | State-level pooled first-week shares, April 2024 omission, LOO minima, and win rates |
-| `county_results_2yr.csv`, `county_results_6yr.csv` | County-level first-week share, LOO floor, win count, Gini concentration, cumulative and per-cycle per-1k 2022 MCC burden |
-| `window_72h_2yr.csv`, `anchor_sensitivity_6yr.csv` | 72-hour vs. 7-day sensitivity and 6 a.m. vs. midnight anchor comparison (with explicit cycle-set intersection check) |
-| `peak_above_mcc_audit.csv` | 9 county-weeks where recorded `week_peak` exceeds static 2022 `MCC.csv` modeled accounts |
-| `fy2025_shortlists.csv`, `fy2025_test_months.csv`, `fy2025_omit_each_month.csv`, `fy2025_capacity_test.csv`, `fy2025_unscreened_29.csv` | FY2025 (10-month training) shortlists (including programmatic ex-post Oracle), monthly test totals, single-month omission, capacity sweep ($k=1..5$), and unscreened 29-county check |
-| `rolling_5yr_summary_{abs,per1k,unscreened29}.csv`, `rolling_5yr_yearly_{abs,per1k,unscreened29}.csv`, `rolling_5yr_monthly_abs.csv` | Five-year expanding backtest summaries (with exact `n_scheduled`, `n_scored`, `n_excluded`, co-wins, outright wins, split credit), annual coverage, and monthly raw totals |
-| `rolling_5yr_annual_picks_{abs,per1k,unscreened29}.csv`, `rolling_5yr_fold_audit_{abs,unscreened29}.csv`, `rolling_5yr_decision_ledger.csv` | Exact annual county shortlists, fold-level exclusion logs, distinct shortlist counts, and full policy-by-month decision ledger |
-| `paired_delete_{test,train,both}.csv` | Paired `First week only` minus `All four weeks` deletion sensitivity (59 eval runs, 48 training runs, 72 joint runs) |
-| `cross_week_controls_w1.csv`, `cross_week_matrix_4x4.csv` | Negative controls predicting future Week 1 (59m) and full 4×4 cross-week prediction matrix (51 common complete-4-week test months) |
-| `normalization_cross_eval.csv`, `normalization_cross_eval_annual.csv` | Cross-evaluation scoring raw-trained and per-1k-trained shortlists on both raw hours and summed county rates |
-| `common_calendar_screening.csv` | Screened 15-county vs. unscreened 29-county rules compared on the identical 52-month 29-county calendar |
-| `fy2025_monthly_ml.csv`, `fy2025_monthly_ml_summary.csv` | FY2025 (10-month training) monthly updating check with split-tie audit and analytical tie-averaged tree score |
-| `expanding_ml_online_{summary,monthly,ledger}.csv`, `expanding_ml_county_scores.csv`, `ml_tie_sensitivity.csv`, `hedge_online_weights.csv` | 59-scored / 60-scheduled expanding monthly ML (both `log1p` and `raw` targets), full county-by-month raw scores, 4-way tie-breaking audit, and Hedge pre-decision weights |
-| `summary.json` | Strict RFC 8259 JSON summary (`allow_nan=False`, `null` for inapplicable fields) with Git commit, package versions, seeds, and input CSV SHA-256 provenance |
+| `state_timing_{2yr,6yr}.csv`, `county_results_{2yr,6yr}.csv` | State and county first-week shares, LOO minima, win counts, Gini concentration, and cumulative/per-cycle per-1k 2022 MCC burden |
+| `window_72h_2yr.csv`, `anchor_sensitivity_6yr.csv`, `peak_above_mcc_audit.csv` | 72-hour vs. 7-day check, midnight vs. 6 a.m. intersection check, and 9 county-weeks with peaks exceeding static 2022 MCC |
+| `fy2025_{shortlists,test_months,omit_each_month,capacity_test,unscreened_29}.csv` | FY2025 (10-month training) shortlists (incl. programmatic ex-post Oracle), monthly totals, July cycle omission, capacity sweep, and unscreened 29-county check |
+| `rolling_5yr_{summary,yearly,annual_picks}_{abs,per1k,unscreened29}.csv`, `rolling_5yr_monthly_abs.csv`, `rolling_5yr_fold_audit_{abs,unscreened29}.csv`, `rolling_5yr_decision_ledger.csv` | Five-year expanding backtest summaries (exact `n_scheduled`/`n_scored`, co-wins, outright wins, split credit), annual county selections, fold exclusion logs, and full policy-by-month ledger |
+| `rolling_5yr_capacity_sweep.csv`, `rolling_5yr_sensitivity_diagnostics.csv`, `paired_two_eval_months.csv` | Headline 5-year capacity sweep ($k=1..5$, pooled & equal-month gaps), lookback caps (`6..48`), midnight rolling check, `week_n >= 2` threshold sensitivity, and all 1,711 evaluation-cycle pairs |
+| `paired_delete_{test,train,both}.csv` | Paired `First week only` minus `All four weeks` cycle-deletion sensitivity (59 eval, 48 train, 72 calendar with 3 no-op cycles labeled) |
+| `common_date_controls_{summary,detail,by_month}.csv` | Direct state-SNAP vs. Common-1st and Common-5th historical calendar controls on shared training months (`10/17/26/36/46`) and April 2024 attribution |
+| `cross_week_controls_w1.csv`, `cross_week_matrix_4x4.csv` | Nonoverlapping historical week controls (59m) and 4×4 cross-week matrix (51 common months) with common-target contrasts vs. `All four weeks` |
+| `cycle_eligibility_audit.csv`, `eligibility_crossover.csv`, `eligibility_crossover_picks.csv` | Per-cycle 15- vs. 29-county completeness flags and 2×2 history-vs.-evaluation crossover (15 candidates & denominator) |
+| `normalization_cross_eval.csv`, `normalization_cross_eval_annual.csv` | Cross-evaluation scoring raw-trained and per-1k-trained lists on both raw hours and summed county rates |
+| `common_calendar_screening.csv`, `state_matched_screens.csv` | Screened 15 vs. unscreened 29 policies on identical 52-month calendar and exhaustive 2,059,200 state-matched 15-county subset benchmark |
+| `fy2025_monthly_ml.csv`, `fy2025_monthly_ml_summary.csv` | FY2025 (10-month training) monthly updating check with split-tie audit and analytical tie-average |
+| `expanding_ml_online_{summary,monthly,ledger}.csv`, `expanding_ml_county_scores.csv`, `ml_tie_sensitivity.csv`, `ml_tree_ablation.csv`, `hedge_online_weights.csv`, `hedge_tie_orders.csv` | 59-scored / 60-scheduled expanding monthly ML (`log1p` & `raw`), county scores, 4-way county tie audit, Prior-W1-Mean-Only tree ablation, Hedge expert-tie logs, and all 720 priority-order outcomes |
+| `summary.json` | Strict RFC 8259 JSON summary (`allow_nan=False`, `null` for inapplicable fields) with Git commit/dirty flag, `source_sha256`, package versions, seeds, all 13 storm audit rows, and 9 input CSV SHA-256 digests |

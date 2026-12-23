@@ -1,4 +1,4 @@
-"""Anti-leakage, tie-audit, incomplete-target Hedge, win-accounting, and CLI smoke tests."""
+"""Anti-leakage, county & Hedge tie audits, reference-stack ML fixtures, and CLI smoke tests."""
 
 from __future__ import annotations
 
@@ -10,9 +10,15 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+import sklearn
 
 from snap_outage.config import DATA_DIR, DATA_PROC_DIR, REPO_ROOT
-from snap_outage.ml_online import rank_with_tie_audit, run_expanding_ml_and_online_learning
+from snap_outage.ml_online import (
+    HEDGE_DEFAULT_EXPERTS,
+    rank_with_tie_audit,
+    run_expanding_ml_and_online_learning,
+    select_hedge_top_expert,
+)
 from snap_outage.prepare import load_reference_counties
 from snap_outage.timing import load_weeks
 from snap_outage.validation import annual_win_stats, evaluate_picks, split_history
@@ -35,7 +41,6 @@ def test_split_history_rejects_temporal_leakage_and_invalid_picks() -> None:
 
 
 def test_tied_third_place_cutoff_and_column_shuffle() -> None:
-    # 1 county strictly above cutoff, 3 counties tied at cutoff for 2 remaining slots
     scores = pd.Series(
         {"50001": 10.0, "44001": 10.0, "33001": 10.0, "33003": 20.0, "50009": 5.0}
     )
@@ -45,7 +50,6 @@ def test_tied_third_place_cutoff_and_column_shuffle() -> None:
     actual = pd.Series(
         {"50001": 100.0, "44001": 40.0, "33001": 70.0, "33003": 200.0, "50009": 10.0}
     )
-    # Shuffle input order and verify identical results under every declared policy
     shuffled = scores.iloc[[4, 0, 2, 1, 3]]
     r_asc = rank_with_tie_audit(shuffled, k=3, actual=actual, tie_policy="ascending_fips")
     r_desc = rank_with_tie_audit(shuffled, k=3, actual=actual, tie_policy="descending_fips")
@@ -57,9 +61,33 @@ def test_tied_third_place_cutoff_and_column_shuffle() -> None:
     assert r_asc.selected_fips == ["33003", "33001", "44001"]
     assert r_desc.selected_fips == ["33003", "50001", "44001"]
     assert r_hist.selected_fips == ["33003", "50001", "33001"]
-    # Analytical tie-averaged ch = 200 + 2 * mean(100, 40, 70) = 200 + 2 * 70 = 340
     assert r_asc.tie_averaged_ch == pytest.approx(340.0)
     assert r_hist.tie_averaged_ch == pytest.approx(340.0)
+
+
+def test_hedge_expert_tie_same_set_and_competing_sets() -> None:
+    actual = pd.Series({"01001": 100.0, "02001": 50.0, "03001": 10.0})
+    weights = np.array([0.4, 0.4, 0.2])
+    names = ["E1", "E2", "E3"]
+
+    # Case A: Tied leaders propose the exact same set (not a competing split tie)
+    same_picks = {"E1": ["01001", "02001"], "E2": ["02001", "01001"], "E3": ["02001", "03001"]}
+    res_same = select_hedge_top_expert(weights, names, same_picks, actual=actual, expert_priority=["E1", "E2", "E3"])
+    assert res_same.n_top_experts == 2
+    assert res_same.n_distinct_top_lists == 1
+    assert res_same.expert_split_tie is False
+    assert res_same.chosen_ch == pytest.approx(150.0)
+    assert res_same.mean_top_expert_ch == pytest.approx(150.0)
+
+    # Case B: Tied leaders propose competing county sets (split tie depends on priority order)
+    diff_picks = {"E1": ["01001", "02001"], "E2": ["02001", "03001"], "E3": ["01001", "03001"]}
+    res_p1 = select_hedge_top_expert(weights, names, diff_picks, actual=actual, expert_priority=["E1", "E2", "E3"])
+    res_p2 = select_hedge_top_expert(weights, names, diff_picks, actual=actual, expert_priority=["E2", "E1", "E3"])
+    assert res_p1.n_top_experts == 2 and res_p1.n_distinct_top_lists == 2 and res_p1.expert_split_tie is True
+    assert res_p1.chosen_expert == "E1" and res_p1.chosen_ch == pytest.approx(150.0)
+    assert res_p2.chosen_expert == "E2" and res_p2.chosen_ch == pytest.approx(60.0)
+    assert res_p1.mean_top_expert_ch == pytest.approx(105.0)
+    assert res_p2.mean_top_expert_ch == pytest.approx(105.0)
 
 
 def test_annual_win_stats_toy_ties() -> None:
@@ -84,7 +112,6 @@ def test_future_outcome_overwrite_invariance_and_incomplete_target_guard() -> No
     ref = load_reference_counties()
     focus = sorted(ref.loc[ref["above_state"], "fips"].tolist())
 
-    # Base run across 2021-01..2021-04 (spans incomplete 2021-02 where Caledonia VT lacks W1)
     base = run_expanding_ml_and_online_learning(
         weeks, focus, eval_start="2021-01", eval_end="2021-04", k=3
     )
@@ -94,21 +121,12 @@ def test_future_outcome_overwrite_invariance_and_incomplete_target_guard() -> No
     assert bool(base.hedge_weights.loc["2021-02", "updated_after_month"]) is False
 
     # Incomplete 2021-02 must NOT update Hedge weights going into 2021-03
-    expert_cols = [
-        "Expanding All-4-Weeks",
-        "Expanding W1 Only",
-        "Expanding Gamma-1 Robust",
-        "Expanding CVaR-50%",
-        "Last 3 First Weeks",
-        "Expanding Log-W1",
-    ]
     assert np.allclose(
-        base.hedge_weights.loc["2021-02", expert_cols].to_numpy(dtype=float),
-        base.hedge_weights.loc["2021-03", expert_cols].to_numpy(dtype=float),
+        base.hedge_weights.loc["2021-02", HEDGE_DEFAULT_EXPERTS].to_numpy(dtype=float),
+        base.hedge_weights.loc["2021-03", HEDGE_DEFAULT_EXPERTS].to_numpy(dtype=float),
         atol=0.0,
     )
 
-    # Overwrite 2021-03 and 2021-04 W1 outcomes with 1e12: earlier decisions AND 2021-03 pre-outcome weights must stay identical
     corrupted = weeks.copy()
     mask_future = (corrupted["week"] == 1) & (corrupted["cycle"].isin(["2021-03", "2021-04"]))
     corrupted.loc[mask_future, "week_ch"] = 1e12
@@ -117,8 +135,8 @@ def test_future_outcome_overwrite_invariance_and_incomplete_target_guard() -> No
     )
 
     assert np.allclose(
-        base.hedge_weights.loc["2021-03", expert_cols].to_numpy(dtype=float),
-        pert.hedge_weights.loc["2021-03", expert_cols].to_numpy(dtype=float),
+        base.hedge_weights.loc["2021-03", HEDGE_DEFAULT_EXPERTS].to_numpy(dtype=float),
+        pert.hedge_weights.loc["2021-03", HEDGE_DEFAULT_EXPERTS].to_numpy(dtype=float),
         atol=0.0,
     )
     for cyc in ("2021-01", "2021-02", "2021-03"):
@@ -126,7 +144,7 @@ def test_future_outcome_overwrite_invariance_and_incomplete_target_guard() -> No
         p_picks = pert.decision_ledger[pert.decision_ledger["cycle"] == cyc].set_index("method")["selected_fips"]
         assert b_picks.equals(p_picks), f"Future overwrite altered decisions in {cyc}"
 
-    # Verify a recorded numeric 0.0 is preserved as eligible (not treated as missing)
+    # Recorded numeric 0.0 survives as eligible
     zero_case = weeks.copy()
     z_mask = (zero_case["week"] == 1) & (zero_case["cycle"] == "2021-03") & (zero_case["fips"] == focus[0])
     zero_case.loc[z_mask, "week_ch"] = 0.0
@@ -137,7 +155,8 @@ def test_future_outcome_overwrite_invariance_and_incomplete_target_guard() -> No
     assert bool(z_res.hedge_weights.loc["2021-03", "updated_after_month"]) is True
 
 
-def test_cli_runs_outside_checkout_with_explicit_dirs(tmp_path: Path) -> None:
+def test_full_expanding_ml_hedge_ties_and_reference_stack_contract(tmp_path: Path) -> None:
+    """Compatibility test (all stacks) + exact reference-stack ML fixture check (sklearn 1.8.0)."""
     env = os.environ.copy()
     env["PYTHONPATH"] = str(REPO_ROOT / "src")
     proc = subprocess.run(
@@ -159,10 +178,49 @@ def test_cli_runs_outside_checkout_with_explicit_dirs(tmp_path: Path) -> None:
     )
     assert proc.returncode == 0, proc.stderr
     assert (tmp_path / "results" / "summary.json").exists()
-    assert (tmp_path / "figures" / "month_sensitivity.png").exists()
     assert len(list((tmp_path / "figures").glob("*.png"))) == 4
 
-    # Missing data directory must fail cleanly with FileNotFoundError message
+    # Compatibility checks across ALL supported Python/sklearn versions:
+    hw = pd.read_csv(tmp_path / "results" / "hedge_online_weights.csv").set_index("cycle")
+    hw_sc = hw[hw["outcome_eligible"]]
+    assert len(hw_sc) == 59
+    assert int((hw_sc["n_top_experts"] == 1).sum()) == 16
+    assert int((hw_sc["n_top_experts"] > 1).sum()) == 43
+    assert int(hw_sc["expert_split_tie"].sum()) == 3
+    assert hw_sc.index[hw_sc["expert_split_tie"]].tolist() == ["2020-10", "2020-12", "2024-05"]
+
+    ho = pd.read_csv(tmp_path / "results" / "hedge_tie_orders.csv")
+    assert len(ho) == 720
+    assert float(ho["pooled_coverage_pct"].min()) == pytest.approx(41.3137, abs=1e-3)
+    assert float(ho["pooled_coverage_pct"].max()) == pytest.approx(45.0609, abs=1e-3)
+
+    ml_sum = pd.read_csv(tmp_path / "results" / "expanding_ml_online_summary.csv").set_index("method")
+    assert float(ml_sum.loc["Prior W1 Mean Only", "pooled_coverage_pct"]) == pytest.approx(45.6424, abs=1e-3)
+    assert float(ml_sum.loc["Online: Hedge Top-Expert", "pooled_coverage_pct"]) == pytest.approx(44.9712, abs=1e-3)
+    assert float(ml_sum.loc["Online: Hedge Top-Expert (tie-avg)", "pooled_coverage_pct"]) == pytest.approx(
+        43.7993, abs=1e-3
+    )
+
+    ledger = pd.read_csv(tmp_path / "results" / "expanding_ml_online_ledger.csv")
+    # Every decision selects 3 distinct valid counties
+    assert ledger["selected_fips"].apply(lambda s: len(set(s.split("|"))) == 3).all()
+
+    # Exact reference-environment ML fixture check (frozen values for scikit-learn 1.8.0+)
+    if tuple(int(p) for p in sklearn.__version__.split(".")[:2]) >= (1, 8):
+        apr_row = ledger[
+            (ledger["cycle"] == "2024-04")
+            & (ledger["method"] == "ML: Decision Tree (log1p, +prior mean)")
+        ]
+        assert len(apr_row) == 1
+        assert set(apr_row.iloc[0]["selected_fips"].split("|")) == {"33003", "44007", "50025"}
+        assert float(
+            ml_sum.loc["ML: Decision Tree (log1p, +prior mean)", "pooled_coverage_pct"]
+        ) == pytest.approx(43.4662139251, abs=1e-6)
+        ab = pd.read_csv(tmp_path / "results" / "ml_tree_ablation.csv").set_index("target_scale")
+        assert int(ab.loc["log1p", "months_identical_to_prior_mean"]) == 44
+        assert int(ab.loc["raw", "months_identical_to_prior_mean"]) == 45
+
+    # Missing data directory must fail cleanly
     bad = subprocess.run(
         [
             sys.executable,

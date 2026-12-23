@@ -1,4 +1,4 @@
-"""Exactness, lexicographic tie-breaking, edge-case, and 75-fold enumeration tests for Gurobi MILPs."""
+"""Exactness, lexicographic tie-breaking, near-tie, and 75-fold enumeration tests for Gurobi MILPs."""
 
 from __future__ import annotations
 
@@ -95,13 +95,32 @@ def test_lexicographic_tie_breaking_independent_of_column_order() -> None:
         assert res.selected_fips == ["01001", "02001"]
 
 
+@pytest.mark.parametrize(
+    "base,diff,expected_fips",
+    [
+        (1_000_000_000.0, 0.25, "00002"),
+        (1_000_000.0, 0.0005, "00002"),
+        (1.0, 1e-7, "00002"),
+        (1.0, 0.0, "00001"),
+        (1000.0, 0.25, "00002"),
+    ],
+)
+def test_gamma_milp_preserves_strict_optimum_on_near_ties(
+    base: float, diff: float, expected_fips: str
+) -> None:
+    q = pd.DataFrame([[base, base + diff]], columns=["00001", "00002"])
+    milp_res = solve_gamma_robust_milp(q, k=1, gamma=0)
+    bf_res = solve_gamma_robust_bruteforce(q, k=1, gamma=0)
+    assert milp_res.selected_fips == [expected_fips]
+    assert milp_res.selected_fips == bf_res.selected_fips
+    assert milp_res.objective_gap == pytest.approx(0.0, abs=1e-12)
+
+
 def test_cvar_unperturbed_objective_and_odd_length_fixture() -> None:
-    # Exact unperturbed objective check: [[1e6], [1]] has lower-half mean == 1.0 exactly
     res_even = solve_cvar_milp(pd.DataFrame([[1e6], [1.0]], columns=["01001"]), k=1, alpha=0.50)
     assert res_even.selected_fips == ["01001"]
     assert res_even.objective_value == pytest.approx(1.0, abs=1e-12)
 
-    # Odd sample size (M=3, alpha=0.5 => q=1.5): (10 + 0.5*20) / 1.5 == 40/3
     res_odd = solve_cvar_milp(
         pd.DataFrame([[10.0], [20.0], [100.0]], columns=["01001"]), k=1, alpha=0.50
     )

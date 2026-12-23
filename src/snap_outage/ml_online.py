@@ -5,14 +5,17 @@ Implements:
    across Oct 2024 - Sep 2025, 10-month training history), with explicit tie auditing.
 2. Expanding-window causal monthly ML benchmark across Oct 2020 - Sep 2025 (60 scheduled
    months, 59 evaluable months after excluding incomplete target months without zero-filling),
-   comparing both log1p(y) and raw y targets and auditing tie-breaking sensitivity.
-3. Deterministic online policy selection via Hedge multiplicative weights (Top-Expert and
-   Weighted County Vote) plus the weighted-average expert payout diagnostic, updating strictly
-   after complete target months without synthetic rewards.
+   comparing both log1p(y) and raw y targets, auditing county tie-breaking sensitivity, and
+   including a direct Prior-W1-Mean-Only ablation baseline.
+3. Deterministic online policy selection via Hedge multiplicative weights (Top-Expert under
+   an explicit configurable priority order and Weighted County Vote), separating exact expert-
+   weight ties from county cutoff ties, auditing all 720 priority orders, and reporting both
+   tied-leader equal averaging and the full weighted-average expert payout diagnostic.
 """
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass
 
 import numpy as np
@@ -25,10 +28,20 @@ from sklearn.tree import DecisionTreeRegressor
 
 from snap_outage.optimization import solve_cvar_milp, solve_gamma_robust_milp
 
+HEDGE_DEFAULT_EXPERTS: list[str] = [
+    "Expanding All-4-Weeks",
+    "Expanding W1 Only",
+    "Expanding Gamma-1 Robust",
+    "Expanding CVaR-50%",
+    "Last 3 First Weeks",
+    "Expanding Log-W1",
+]
+WEIGHT_TIE_TOL: float = 1e-12
+
 
 @dataclass(frozen=True)
 class TieAuditResult:
-    """Shortlist selection and exact tie-breaking diagnostics for one decision month."""
+    """Shortlist selection and exact county-cutoff tie diagnostics for one decision month."""
 
     selected_fips: list[str]
     score_cutoff: float
@@ -41,15 +54,75 @@ class TieAuditResult:
 
 
 @dataclass(frozen=True)
+class HedgeExpertTieResult:
+    """Exact expert-weight tie resolution for Hedge Top-Expert using one tolerance."""
+
+    chosen_expert: str
+    chosen_fips: list[str]
+    max_weight: float
+    n_top_experts: int
+    n_distinct_top_lists: int
+    expert_split_tie: bool
+    tied_experts: list[str]
+    chosen_ch: float
+    mean_top_expert_ch: float
+
+
+@dataclass(frozen=True)
 class ExpandingMLOnlineResult:
     """Complete outputs from the expanding-window monthly ML and online Hedge study."""
 
     monthly: pd.DataFrame
     summary: pd.DataFrame
     hedge_weights: pd.DataFrame
+    hedge_tie_orders: pd.DataFrame
     tie_sensitivity: pd.DataFrame
+    tree_ablation: pd.DataFrame
     decision_ledger: pd.DataFrame
     county_scores: pd.DataFrame
+
+
+def select_hedge_top_expert(
+    weights: np.ndarray,
+    expert_names: list[str],
+    expert_picks: dict[str, list[str]],
+    actual: pd.Series | None = None,
+    expert_priority: list[str] | None = None,
+    tol: float = WEIGHT_TIE_TOL,
+) -> HedgeExpertTieResult:
+    """Resolve Hedge Top-Expert ties using one consistent tolerance and explicit priority order."""
+    w = np.asarray(weights, dtype=float)
+    if len(w) != len(expert_names) or len(w) == 0:
+        raise ValueError("weights and expert_names must be non-empty and equal length")
+    priority = list(expert_priority) if expert_priority is not None else list(expert_names)
+    if set(priority) != set(expert_names) or len(priority) != len(expert_names):
+        raise ValueError("expert_priority must be a permutation of expert_names")
+    rank_map = {name: idx for idx, name in enumerate(priority)}
+
+    max_w = float(np.max(w))
+    tied_indices = [i for i, val in enumerate(w) if abs(float(val) - max_w) <= tol]
+    tied_names = [expert_names[i] for i in tied_indices]
+    distinct_lists = {tuple(sorted(expert_picks[name])) for name in tied_names}
+    chosen_name = min(tied_names, key=lambda name: rank_map[name])
+    chosen_fips = list(expert_picks[chosen_name])
+
+    chosen_ch = np.nan
+    mean_top_ch = np.nan
+    if actual is not None and actual.notna().all():
+        chosen_ch = float(actual[chosen_fips].sum())
+        mean_top_ch = float(np.mean([float(actual[expert_picks[name]].sum()) for name in tied_names]))
+
+    return HedgeExpertTieResult(
+        chosen_expert=chosen_name,
+        chosen_fips=chosen_fips,
+        max_weight=max_w,
+        n_top_experts=len(tied_names),
+        n_distinct_top_lists=len(distinct_lists),
+        expert_split_tie=len(distinct_lists) > 1,
+        tied_experts=tied_names,
+        chosen_ch=chosen_ch,
+        mean_top_expert_ch=mean_top_ch,
+    )
 
 
 def rank_with_tie_audit(
@@ -218,12 +291,7 @@ def _causal_month_features(
     all4_panel: pd.DataFrame,
     target_period: pd.Period,
 ) -> pd.DataFrame:
-    """Build strictly leak-free features on the original monthly grid without zero-filling missingness.
-
-    Week 1 of cycle `target - 1` ends by day 12 of `target - 1` (strictly prior).
-    All-4-week totals of `target - 1` can spill into early `target` in NH, so all-4-week
-    features stop at `target - 2`.
-    """
+    """Build strictly leak-free features on the original monthly grid without zero-filling missingness."""
     p_w1_recent = w1_panel.loc[target_period - 3 : target_period - 1]
     p_w1_hist = w1_panel.loc[: target_period - 1]
     p_all4_hist = all4_panel.loc[: target_period - 2]
@@ -242,8 +310,6 @@ def _causal_month_features(
     hist_w1_mean = p_w1_hist.mean()
     same_cal_mean = same_cal.mean().fillna(hist_w1_mean) if len(same_cal) > 0 else hist_w1_mean
 
-    # Never impute missing outage counts as 0: carry latest observed reading forward and
-    # pair with an explicit missingness indicator + observed-count feature.
     prev_w1 = p_w1_hist.ffill().iloc[-1]
     prev_w1_missing = p_w1_recent.iloc[-1].isna().astype(float)
     last3_w1_n_obs = p_w1_recent.notna().sum().astype(float)
@@ -289,6 +355,48 @@ def _build_ml_models() -> dict[str, object]:
     }
 
 
+def evaluate_hedge_priority_orders(
+    monthly_df: pd.DataFrame,
+    hedge_weights_df: pd.DataFrame,
+    expert_names: list[str] = HEDGE_DEFAULT_EXPERTS,
+    tol: float = WEIGHT_TIE_TOL,
+) -> pd.DataFrame:
+    """Enumerate all 720 fixed expert priority orders for exact Hedge weight ties."""
+    scored = monthly_df[monthly_df["outcome_eligible"]].copy()
+    w_scored = hedge_weights_df.loc[scored.index, expert_names].to_numpy(dtype=float)
+    pay_mat = scored[expert_names].to_numpy(dtype=float)
+    den = float(scored["eligible_total"].sum())
+
+    orders = np.array(list(itertools.permutations(range(len(expert_names)))), dtype=np.int8)
+    cum = np.zeros(len(orders), dtype=np.float64)
+    follow_w1 = np.zeros(len(orders), dtype=np.int32)
+    w1_idx = expert_names.index("Expanding W1 Only")
+
+    for t in range(len(scored)):
+        wt = w_scored[t]
+        max_w = float(wt.max())
+        tied_ids = np.flatnonzero(np.abs(wt - max_w) <= tol)
+        first_pos = np.isin(orders, tied_ids).argmax(axis=1)
+        chosen = orders[np.arange(len(orders)), first_pos]
+        cum += pay_mat[t, chosen]
+        follow_w1 += (chosen == w1_idx).astype(np.int32)
+
+    rows = [
+        {
+            "priority_indices": "|".join(map(str, order)),
+            "priority_first_expert": expert_names[int(order[0])],
+            "pooled_coverage_pct": 100.0 * float(tot) / den,
+            "months_choosing_w1": int(cnt),
+        }
+        for order, tot, cnt in zip(orders, cum, follow_w1)
+    ]
+    return (
+        pd.DataFrame(rows)
+        .sort_values(["pooled_coverage_pct", "priority_indices"], ascending=[False, True])
+        .reset_index(drop=True)
+    )
+
+
 def run_expanding_ml_and_online_learning(
     weeks_multiyear: pd.DataFrame,
     focus_fips: list[str] | pd.Index,
@@ -296,8 +404,9 @@ def run_expanding_ml_and_online_learning(
     eval_end: str = "2025-09",
     k: int = 3,
     eta: float = 2.0,
+    expert_priority: list[str] | None = None,
 ) -> ExpandingMLOnlineResult:
-    """Run expanding-window monthly ML (log1p & raw targets, tie audit) and Hedge online learning."""
+    """Run expanding-window monthly ML (log1p & raw targets, tie/ablation audits) and Hedge."""
     ordered_fips = sorted(pd.Index(focus_fips).astype(str).unique())
     sub = weeks_multiyear[weeks_multiyear["fips"].isin(ordered_fips)].copy()
 
@@ -315,36 +424,26 @@ def run_expanding_ml_and_online_learning(
 
     w1_panel.index = full_calendar
     all4_panel.index = full_calendar
-
-    # Single target eligibility mask (preserves recorded numeric zeros; excludes missing readings)
     complete_target = w1_panel.notna().all(axis=1)
 
     eval_periods = list(pd.period_range(eval_start, eval_end, freq="M"))
     if not eval_periods:
         raise ValueError(f"Empty evaluation range {eval_start}..{eval_end}")
 
-    # Pre-cache strictly causal features for all candidate training/eval months starting at index 4
     feat_cache: dict[pd.Period, pd.DataFrame] = {
         p: _causal_month_features(w1_panel, all4_panel, p) for p in full_calendar[4:]
     }
 
-    hedge_experts = [
-        "Expanding All-4-Weeks",
-        "Expanding W1 Only",
-        "Expanding Gamma-1 Robust",
-        "Expanding CVaR-50%",
-        "Last 3 First Weeks",
-        "Expanding Log-W1",
-    ]
+    hedge_experts = list(HEDGE_DEFAULT_EXPERTS)
+    priority_order = list(expert_priority) if expert_priority is not None else list(hedge_experts)
     weights = np.ones(len(hedge_experts), dtype=float) / len(hedge_experts)
 
     hedge_weight_records = []
     monthly_rows = []
     ledger_rows = []
     county_score_rows = []
-
-    # Track per-(model, target_scale, tie_policy) monthly outcomes for tie-sensitivity table
     tie_records: list[dict[str, object]] = []
+    ablation_records: list[dict[str, object]] = []
 
     for target in eval_periods:
         # Step 1: Make ALL decisions strictly from prior history BEFORE inspecting target outcome
@@ -352,6 +451,10 @@ def run_expanding_ml_and_online_learning(
         hist_all4 = all4_panel.loc[: target - 2].dropna()
         x_now = feat_cache[target].copy()
         prior_w1_mean = x_now["hist_w1_mean"]
+
+        prior_mean_pick = rank_with_tie_audit(
+            prior_w1_mean, k=k, tie_policy="ascending_fips"
+        ).selected_fips
 
         expert_scores: dict[str, pd.Series | None] = {
             "Expanding All-4-Weeks": hist_all4.sum(),
@@ -386,9 +489,6 @@ def run_expanding_ml_and_online_learning(
         for w_e, name in zip(weights, hedge_experts):
             for f in expert_picks[name]:
                 vote_scores[f] += float(w_e)
-        top_expert_idx = int(np.argmax(weights))
-        top_expert_name = hedge_experts[top_expert_idx]
-        hedge_top_pick = expert_picks[top_expert_name]
 
         # Fit supervised ML models ONLY on complete prior target months (< target)
         train_periods = [p for p in feat_cache if p < target and bool(complete_target.loc[p])]
@@ -406,12 +506,20 @@ def run_expanding_ml_and_online_learning(
                     model.predict(x_now), index=x_now.index
                 )
 
-        # Step 2: Reveal target outcome eligibility and compute realized burden (never zero-fill!)
+        # Step 2: Reveal target outcome eligibility (never zero-fill missing targets!)
         actual_row = w1_panel.loc[target]
         eligible = bool(complete_target.loc[target])
         missing_fips = actual_row.index[actual_row.isna()].tolist()
         denom = float(actual_row.sum()) if eligible else np.nan
 
+        top_tie_res = select_hedge_top_expert(
+            weights,
+            hedge_experts,
+            expert_picks,
+            actual=actual_row if eligible else None,
+            expert_priority=priority_order,
+            tol=WEIGHT_TIE_TOL,
+        )
         vote_audit = rank_with_tie_audit(
             vote_scores,
             k=k,
@@ -419,8 +527,12 @@ def run_expanding_ml_and_online_learning(
             secondary=prior_w1_mean,
             tie_policy="prior_w1_mean",
         )
-        hedge_vote_pick = vote_audit.selected_fips
-
+        prior_mean_audit = rank_with_tie_audit(
+            prior_w1_mean,
+            k=k,
+            actual=actual_row if eligible else None,
+            tie_policy="ascending_fips",
+        )
         weighted_expert_avg_ch = (
             float(
                 sum(
@@ -432,13 +544,18 @@ def run_expanding_ml_and_online_learning(
             else np.nan
         )
 
-        # Record pre-decision Hedge weights
+        # Record pre-decision Hedge weights and explicit expert-tie fields
         w_rec: dict[str, object] = {
             "cycle": str(target),
             "outcome_eligible": eligible,
-            "top_expert": top_expert_name,
-            "top_expert_fips": "|".join(hedge_top_pick),
-            "vote_fips": "|".join(hedge_vote_pick),
+            "chosen_expert": top_tie_res.chosen_expert,
+            "n_top_experts": top_tie_res.n_top_experts,
+            "n_distinct_top_lists": top_tie_res.n_distinct_top_lists,
+            "expert_split_tie": top_tie_res.expert_split_tie,
+            "tied_experts": "|".join(top_tie_res.tied_experts),
+            "top_expert_fips": "|".join(top_tie_res.chosen_fips),
+            "vote_fips": "|".join(vote_audit.selected_fips),
+            "mean_top_expert_ch": top_tie_res.mean_top_expert_ch,
             "weighted_expert_avg_ch": weighted_expert_avg_ch,
             "updated_after_month": bool(eligible and denom > 0.0),
         }
@@ -452,7 +569,30 @@ def run_expanding_ml_and_online_learning(
             "n_missing_counties": len(missing_fips),
             "missing_fips": "|".join(missing_fips),
             "eligible_total": denom,
+            "Prior W1 Mean Only": prior_mean_audit.selected_ch,
         }
+
+        ledger_rows.append(
+            {
+                "cycle": str(target),
+                "outcome_eligible": eligible,
+                "method": "Prior W1 Mean Only",
+                "category": "Baseline",
+                "target_scale": "raw_history",
+                "tie_policy": "ascending_fips",
+                "selected_fips": "|".join(prior_mean_pick),
+                "score_cutoff": prior_mean_audit.score_cutoff,
+                "n_tied_at_cutoff": prior_mean_audit.n_tied_at_cutoff,
+                "slots_remaining": prior_mean_audit.slots_remaining,
+                "split_tie": prior_mean_audit.split_tie,
+                "n_top_experts": np.nan,
+                "n_distinct_top_lists": np.nan,
+                "expert_split_tie": False,
+                "selected_ch": prior_mean_audit.selected_ch,
+                "tie_averaged_ch": prior_mean_audit.tie_averaged_ch,
+                "eligible_total": denom,
+            }
+        )
 
         # Score base experts
         for name, sel in expert_picks.items():
@@ -485,60 +625,63 @@ def run_expanding_ml_and_online_learning(
                     "n_tied_at_cutoff": n_tied_v,
                     "slots_remaining": rem_v,
                     "split_tie": split_v,
+                    "n_top_experts": np.nan,
+                    "n_distinct_top_lists": np.nan,
+                    "expert_split_tie": False,
                     "selected_ch": val,
                     "tie_averaged_ch": tie_avg_v,
                     "eligible_total": denom,
                 }
             )
 
-        # Score Hedge policies & weighted-expert-average diagnostic
-        top_ch = float(actual_row[hedge_top_pick].sum()) if eligible else np.nan
-        row["Online: Hedge Top-Expert"] = top_ch
+        # Score Hedge policies with distinct expert-tie vs. county-tie accounting
+        row["Online: Hedge Top-Expert"] = top_tie_res.chosen_ch
+        row["Online: Hedge Top-Expert (tie-avg)"] = top_tie_res.mean_top_expert_ch
         row["Online: Hedge Weighted Vote"] = vote_audit.selected_ch
         row["Online: Hedge Weighted Avg (diagnostic)"] = weighted_expert_avg_ch
 
-        for h_name, h_sel, h_ch, h_tie_pol, h_cut, h_nt, h_rem, h_sp, h_tavg in [
-            (
-                "Online: Hedge Top-Expert",
-                hedge_top_pick,
-                top_ch,
-                "highest_weight_expert",
-                float(weights[top_expert_idx]),
-                int(np.sum(np.isclose(weights, weights[top_expert_idx], atol=1e-12))),
-                1,
-                False,
-                top_ch,
-            ),
-            (
-                "Online: Hedge Weighted Vote",
-                hedge_vote_pick,
-                vote_audit.selected_ch,
-                "prior_w1_mean",
-                vote_audit.score_cutoff,
-                vote_audit.n_tied_at_cutoff,
-                vote_audit.slots_remaining,
-                vote_audit.split_tie,
-                vote_audit.tie_averaged_ch,
-            ),
-        ]:
-            ledger_rows.append(
-                {
-                    "cycle": str(target),
-                    "outcome_eligible": eligible,
-                    "method": h_name,
-                    "category": "Online",
-                    "target_scale": "monthly_coverage_reward",
-                    "tie_policy": h_tie_pol,
-                    "selected_fips": "|".join(h_sel),
-                    "score_cutoff": h_cut,
-                    "n_tied_at_cutoff": h_nt,
-                    "slots_remaining": h_rem,
-                    "split_tie": h_sp,
-                    "selected_ch": h_ch,
-                    "tie_averaged_ch": h_tavg,
-                    "eligible_total": denom,
-                }
-            )
+        ledger_rows.append(
+            {
+                "cycle": str(target),
+                "outcome_eligible": eligible,
+                "method": "Online: Hedge Top-Expert",
+                "category": "Online",
+                "target_scale": "monthly_coverage_reward",
+                "tie_policy": "declared_expert_priority",
+                "selected_fips": "|".join(top_tie_res.chosen_fips),
+                "score_cutoff": top_tie_res.max_weight,
+                "n_tied_at_cutoff": 0,
+                "slots_remaining": 0,
+                "split_tie": False,
+                "n_top_experts": top_tie_res.n_top_experts,
+                "n_distinct_top_lists": top_tie_res.n_distinct_top_lists,
+                "expert_split_tie": top_tie_res.expert_split_tie,
+                "selected_ch": top_tie_res.chosen_ch,
+                "tie_averaged_ch": top_tie_res.mean_top_expert_ch,
+                "eligible_total": denom,
+            }
+        )
+        ledger_rows.append(
+            {
+                "cycle": str(target),
+                "outcome_eligible": eligible,
+                "method": "Online: Hedge Weighted Vote",
+                "category": "Online",
+                "target_scale": "monthly_coverage_reward",
+                "tie_policy": "prior_w1_mean",
+                "selected_fips": "|".join(vote_audit.selected_fips),
+                "score_cutoff": vote_audit.score_cutoff,
+                "n_tied_at_cutoff": vote_audit.n_tied_at_cutoff,
+                "slots_remaining": vote_audit.slots_remaining,
+                "split_tie": vote_audit.split_tie,
+                "n_top_experts": np.nan,
+                "n_distinct_top_lists": np.nan,
+                "expert_split_tie": False,
+                "selected_ch": vote_audit.selected_ch,
+                "tie_averaged_ch": vote_audit.tie_averaged_ch,
+                "eligible_total": denom,
+            }
+        )
 
         # Score ML models across BOTH target scales and ALL tie policies
         for (m_name, scale_label), preds in ml_preds.items():
@@ -580,11 +723,30 @@ def run_expanding_ml_and_online_learning(
                     "n_tied_at_cutoff": res_prior.n_tied_at_cutoff,
                     "slots_remaining": res_prior.slots_remaining,
                     "split_tie": res_prior.split_tie,
+                    "n_top_experts": np.nan,
+                    "n_distinct_top_lists": np.nan,
+                    "expert_split_tie": False,
                     "selected_ch": res_prior.selected_ch,
                     "tie_averaged_ch": res_prior.tie_averaged_ch,
                     "eligible_total": denom,
                 }
             )
+
+            if m_name == "Decision Tree":
+                ablation_records.append(
+                    {
+                        "cycle": str(target),
+                        "outcome_eligible": eligible,
+                        "target_scale": scale_label,
+                        "same_trio_as_prior_mean": set(res_prior.selected_fips) == set(prior_mean_pick),
+                        "prior_mean_fips": "|".join(prior_mean_pick),
+                        "tree_plus_prior_fips": "|".join(res_prior.selected_fips),
+                        "prior_mean_ch": prior_mean_audit.selected_ch,
+                        "tree_plus_prior_ch": res_prior.selected_ch,
+                        "tree_tie_averaged_ch": res_prior.tie_averaged_ch,
+                        "eligible_total": denom,
+                    }
+                )
 
             for pol_name, pol_res, ch_val in [
                 ("prior_w1_mean", res_prior, res_prior.selected_ch),
@@ -647,6 +809,9 @@ def run_expanding_ml_and_online_learning(
     hedge_weights_df = pd.DataFrame(hedge_weight_records).set_index("cycle")
     decision_ledger_df = pd.DataFrame(ledger_rows)
     county_scores_df = pd.DataFrame(county_score_rows)
+    hedge_tie_orders_df = evaluate_hedge_priority_orders(
+        monthly_df, hedge_weights_df, expert_names=hedge_experts, tol=WEIGHT_TIE_TOL
+    )
 
     scored = monthly_df[monthly_df["outcome_eligible"]].copy()
     n_scheduled = int(len(monthly_df))
@@ -669,6 +834,7 @@ def run_expanding_ml_and_online_learning(
 
     ledger_scored = decision_ledger_df[decision_ledger_df["outcome_eligible"]]
     split_counts = ledger_scored.groupby("method")["split_tie"].sum().to_dict()
+    exp_split_counts = ledger_scored.groupby("method")["expert_split_tie"].sum().to_dict()
     med_tied = ledger_scored.groupby("method")["n_tied_at_cutoff"].median().to_dict()
     cat_map = decision_ledger_df.drop_duplicates("method").set_index("method")["category"].to_dict()
     scale_map = decision_ledger_df.drop_duplicates("method").set_index("method")["target_scale"].to_dict()
@@ -687,24 +853,30 @@ def run_expanding_ml_and_online_learning(
             loo_min_val = float(min(loo_vals)) if loo_vals else np.nan
         else:
             loo_min_val = np.nan
+
         if c == "Monthly Hindsight Oracle":
             cat, tscale, tpol = "Oracle", "hindsight", "ascending_fips"
-            sp_cnt, m_td = 0, np.nan
+            sp_cnt, esp_cnt, m_td = 0, 0, np.nan
         elif c == "Online: Hedge Weighted Avg (diagnostic)":
             cat, tscale, tpol = "Online diagnostic", "monthly_coverage_reward", "expected_payout"
-            sp_cnt, m_td = 0, np.nan
+            sp_cnt, esp_cnt, m_td = 0, 0, np.nan
+        elif c == "Online: Hedge Top-Expert (tie-avg)":
+            cat, tscale, tpol = "Online diagnostic", "monthly_coverage_reward", "equal_avg_tied_leaders"
+            sp_cnt, esp_cnt, m_td = 0, int(exp_split_counts.get("Online: Hedge Top-Expert", 0)), np.nan
         elif c.endswith(", tie-avg)"):
             base_m = c.replace(", tie-avg)", ", +prior mean)")
             cat = "ML (tie-averaged diagnostic)"
             tscale = scale_map.get(base_m, "unknown")
             tpol = "analytical_equal_tie_avg"
             sp_cnt = int(split_counts.get(base_m, 0))
+            esp_cnt = 0
             m_td = float(med_tied.get(base_m, np.nan))
         else:
             cat = cat_map.get(c, "Baseline")
             tscale = scale_map.get(c, "raw")
             tpol = tpol_map.get(c, "ascending_fips")
             sp_cnt = int(split_counts.get(c, 0))
+            esp_cnt = int(exp_split_counts.get(c, 0))
             m_td = float(med_tied.get(c, np.nan))
 
         summary_rows.append(
@@ -722,7 +894,8 @@ def run_expanding_ml_and_online_learning(
                 "median_monthly_pct": float(monthly_pct[c].median()),
                 "loo_min_pct": loo_min_val,
                 "delta_vs_best_expert_pp": pooled - best_expert_pooled,
-                "n_split_ties": sp_cnt,
+                "n_county_split_ties": sp_cnt,
+                "n_expert_split_ties": esp_cnt,
                 "median_cutoff_tie_group": m_td,
             }
         )
@@ -766,11 +939,33 @@ def run_expanding_ml_and_online_learning(
         .reset_index(drop=True)
     )
 
+    ab_raw = pd.DataFrame(ablation_records)
+    ab_scored = ab_raw[ab_raw["outcome_eligible"]].copy()
+    ab_rows = []
+    for sc_lbl, grp in ab_scored.groupby("target_scale", sort=True):
+        den = float(grp["eligible_total"].sum())
+        ab_rows.append(
+            {
+                "target_scale": sc_lbl,
+                "n_scored": int(len(grp)),
+                "months_identical_to_prior_mean": int(grp["same_trio_as_prior_mean"].sum()),
+                "prior_mean_only_pct": 100.0 * float(grp["prior_mean_ch"].sum()) / den,
+                "tree_plus_prior_mean_pct": 100.0 * float(grp["tree_plus_prior_ch"].sum()) / den,
+                "tree_tie_averaged_pct": 100.0 * float(grp["tree_tie_averaged_ch"].sum()) / den,
+                "delta_tree_vs_prior_mean_pp": 100.0
+                * float(grp["tree_plus_prior_ch"].sum() - grp["prior_mean_ch"].sum())
+                / den,
+            }
+        )
+    tree_ablation_df = pd.DataFrame(ab_rows)
+
     return ExpandingMLOnlineResult(
         monthly=monthly_df,
         summary=summary_df,
         hedge_weights=hedge_weights_df,
+        hedge_tie_orders=hedge_tie_orders_df,
         tie_sensitivity=tie_sensitivity_df,
+        tree_ablation=tree_ablation_df,
         decision_ledger=decision_ledger_df,
         county_scores=county_scores_df,
     )

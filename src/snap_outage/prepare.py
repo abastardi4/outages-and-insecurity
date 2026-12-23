@@ -25,6 +25,7 @@ import numpy as np
 import pandas as pd
 
 from snap_outage.config import (
+    CHR_MARCH_2026_SHA256,
     DATA_DIR,
     DATA_PROC_DIR,
     DATA_REF_DIR,
@@ -150,7 +151,13 @@ def rebuild_reference_tables(ref_dir: Path | None = None) -> dict[str, str]:
 
         food_raw = tmp / "food_full.csv"
         _download_with_curl(FOOD_URL, food_raw, "CHR March 2026 supplement")
-        digests["food_full.csv_sha256"] = _file_digest(food_raw, "sha256")
+        food_sha = _file_digest(food_raw, "sha256")
+        if food_sha != CHR_MARCH_2026_SHA256:
+            raise ValueError(
+                f"SHA-256 mismatch for CHR March 2026 supplement: "
+                f"got {food_sha}, expected {CHR_MARCH_2026_SHA256}"
+            )
+        digests["food_full.csv_sha256"] = food_sha
 
         county_df = build_reference_from_raw(food_raw, tmp / "MCC.csv")
         county_df.to_csv(target_ref / "county_food_insecurity.csv", index=False)
@@ -494,6 +501,88 @@ def build_weeks(
     return panel.sort_values(KEYS).reset_index(drop=True)
 
 
+def build_common_date_windows(
+    food: pd.DataFrame,
+    records: pd.DataFrame,
+    panel_6yr: pd.DataFrame,
+    start_cycle: str = EXTENDED_START_CYCLE,
+    end_cycle: str = EXTENDED_END_CYCLE,
+    anchor: int = DEFAULT_ANCHOR_HOUR,
+) -> pd.DataFrame:
+    """Build 168-hour first-week customer-hours for common-day-1, state-SNAP, and common-day-5 calendars.
+
+    Verifies that the state-specific schedule column matches `panel_6yr` week-1 values bit-for-bit
+    (including NaNs) so common-date negative controls use exact quarter-hour consistency.
+    """
+    cycles = pd.date_range(f"{start_cycle}-01", f"{end_cycle}-01", freq="MS")
+    cycle_strs = cycles.strftime("%Y-%m").tolist()
+    fips_all = sorted(food["fips"].astype(str).unique())
+    issue_map = food.set_index("fips")["issue_day"].astype(int).to_dict()
+
+    raw = records.copy()
+    raw["fips"] = raw["fips"].astype(str).str.zfill(5)
+    raw = raw[raw["fips"].isin(set(fips_all))].copy()
+    raw["ts"] = pd.to_datetime(raw["run_start_time"], utc=True, errors="raise").dt.floor("15min")
+    raw["out"] = pd.to_numeric(raw["out"], errors="raise")
+    valid = raw.dropna(subset=["out"]).sort_values(["fips", "ts"])
+    if valid.duplicated(["fips", "ts"]).any():
+        raise ValueError("Duplicate (fips, 15min slot) in common-date window builder")
+
+    arrays: dict[str, tuple[pd.DatetimeIndex, np.ndarray]] = {}
+    for fips, grp in valid.groupby("fips"):
+        arrays[str(fips)] = (
+            pd.DatetimeIndex(grp["ts"]),
+            np.r_[0.0, grp["out"].to_numpy(dtype=float).cumsum()],
+        )
+
+    def _sum_168h(fips: str, starts_utc: pd.DatetimeIndex) -> np.ndarray:
+        if fips not in arrays:
+            return np.full(len(starts_utc), np.nan)
+        ts_idx, csum = arrays[fips]
+        a = ts_idx.searchsorted(starts_utc)
+        b = ts_idx.searchsorted(starts_utc + pd.Timedelta(hours=168))
+        return np.where(b > a, (csum[b] - csum[a]) * 0.25, np.nan)
+
+    starts_day1 = (
+        (cycles + pd.Timedelta(hours=anchor)).tz_localize(STUDY_TZ).tz_convert("UTC")
+    )
+    starts_day5 = (
+        (cycles + pd.Timedelta(days=4, hours=anchor)).tz_localize(STUDY_TZ).tz_convert("UTC")
+    )
+
+    rows = []
+    for fips in fips_all:
+        s_day1 = _sum_168h(fips, starts_day1)
+        s_day5 = _sum_168h(fips, starts_day5)
+        s_state = s_day5 if issue_map[fips] == 5 else s_day1
+        for cyc, v_state, v1, v5 in zip(cycle_strs, s_state, s_day1, s_day5):
+            rows.append(
+                {
+                    "fips": fips,
+                    "cycle": cyc,
+                    "state_schedule_w1_ch": float(v_state) if np.isfinite(v_state) else np.nan,
+                    "common_day_1_w1_ch": float(v1) if np.isfinite(v1) else np.nan,
+                    "common_day_5_w1_ch": float(v5) if np.isfinite(v5) else np.nan,
+                }
+            )
+
+    out_df = pd.DataFrame(rows).sort_values(["fips", "cycle"]).reset_index(drop=True)
+    # Cross-check exact equality against panel_6yr week 1
+    p_w1 = (
+        panel_6yr[panel_6yr["week"] == 1][["fips", "cycle", "week_ch"]]
+        .sort_values(["fips", "cycle"])
+        .reset_index(drop=True)
+    )
+    np.testing.assert_allclose(
+        out_df["state_schedule_w1_ch"].to_numpy(dtype=float),
+        p_w1["week_ch"].to_numpy(dtype=float),
+        atol=0.0,
+        rtol=0.0,
+        equal_nan=True,
+    )
+    return out_df
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rebuild-reference", action="store_true", help="Rebuild CHR/MCC/coverage/DQI reference tables")
@@ -557,10 +646,15 @@ def main() -> None:
             f"Saved county_weeks_2019_2025.csv: {len(p6):,} rows, "
             f"{p6['week_n'].sum():,} snapshots, {int(p6['matched4'].sum() // 4)} matched cycles"
         )
-        # Emit slot-level storm quality audit for top W1 events (including Providence Jul 2025)
+        # Emit slot-level storm quality audit for top 12 W1 events + focal Providence Jul 2025
         audit = audit_influential_storm_weeks(records, p6, top_n=12, anchor=6)
         audit.to_csv(ref_dir / "storm_week_slot_audit.csv", index=False)
-        print(f"Saved {ref_dir / 'storm_week_slot_audit.csv'} ({len(audit)} top W1 storm weeks)")
+        print(f"Saved {ref_dir / 'storm_week_slot_audit.csv'} ({len(audit)} W1 storm weeks)")
+        common_dt = build_common_date_windows(
+            food, records, p6, EXTENDED_START_CYCLE, EXTENDED_END_CYCLE, anchor=6
+        )
+        common_dt.to_csv(proc_dir / "common_date_windows_2019_2025.csv", index=False)
+        print(f"Saved {proc_dir / 'common_date_windows_2019_2025.csv'} ({len(common_dt):,} rows)")
         if args.also_midnight:
             p6_0 = build_weeks(food, records, EXTENDED_START_CYCLE, EXTENDED_END_CYCLE, anchor=0)
             p6_0.to_csv(proc_dir / "county_weeks_2019_2025_midnight.csv", index=False)

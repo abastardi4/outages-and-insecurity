@@ -16,7 +16,7 @@ def _apply_style() -> None:
         {
             "figure.dpi": 150,
             "savefig.dpi": 220,
-            "font.size": 9.6,
+            "font.size": 9.5,
             "axes.titleweight": "bold",
             "axes.spines.top": False,
             "axes.spines.right": False,
@@ -112,13 +112,13 @@ def plot_county_timing(
 def plot_decision_comparison(
     scores_all: pd.Series,
     scores_no_jul: pd.Series,
-    capacities_df: pd.DataFrame,
+    rolling_cap_df: pd.DataFrame,
     out_path: Path,
 ) -> None:
-    """Figure 2: FY2025 (10-month training history) July 2025 reversal and capacity sweep."""
+    """Figure 2: FY2025 (10-month train) July cycle reversal and 5-year headline capacity sweep."""
     _apply_style()
     fig, (ax1, ax2) = plt.subplots(
-        1, 2, figsize=(13.4, 5.1), gridspec_kw={"width_ratios": [1.18, 1.0]}
+        1, 2, figsize=(13.6, 5.2), gridspec_kw={"width_ratios": [1.10, 1.05]}
     )
 
     rules = list(scores_all.index)
@@ -135,7 +135,7 @@ def plot_decision_comparison(
         scores_no_jul.loc[rules].values,
         height=0.29,
         color=PALETTE["orange"],
-        label="Excluding July 2025 (Providence storm)",
+        label="Excluding July 2025 cycle (all 15 counties)",
     )
     for offset, vals in [(0.17, scores_all.values), (-0.17, scores_no_jul.loc[rules].values)]:
         for pos, val in zip(y, vals):
@@ -144,7 +144,7 @@ def plot_decision_comparison(
                 pos + offset,
                 f"{val:.1f}%",
                 va="center",
-                fontsize=9.1,
+                fontsize=9.0,
                 color=PALETTE["navy"],
             )
     ax1.set_yticks(y, rules)
@@ -152,47 +152,50 @@ def plot_decision_comparison(
     ax1.set_ylim(-0.55, len(rules) - 0.35)
     ax1.set_xlabel("Share of eligible first-week customer-hours (%)")
     ax1.set_title(
-        "A. FY2025 (10-Mo. Train): Coverage & July 2025 Reversal",
+        "A. FY2025 (10-Mo. Train): Coverage & July 2025 Cycle Omission",
         loc="left",
         color=PALETTE["navy"],
-        fontsize=10.2,
+        fontsize=9.9,
         pad=42,
     )
-    ax1.legend(loc="lower left", bbox_to_anchor=(-0.01, 1.01), ncol=1, frameon=False, fontsize=8.5)
+    ax1.legend(loc="lower left", bbox_to_anchor=(-0.01, 1.01), ncol=1, frameon=False, fontsize=8.4)
     ax1.spines["left"].set_visible(False)
     ax1.tick_params(length=0, pad=6)
 
-    colors = {
-        "All four weeks": PALETTE["navy"],
-        "Omit largest month": PALETTE["teal"],
-        "First week only": PALETTE["orange"],
-    }
-    markers = {"All four weeks": "o", "Omit largest month": "s", "First week only": "^"}
-    ks = capacities_df.index.to_numpy()
-    for col in ["All four weeks", "Omit largest month", "First week only"]:
-        ax2.plot(
-            ks,
-            capacities_df[col].to_numpy(),
-            marker=markers[col],
-            lw=2.2,
-            ms=6.5,
-            color=colors[col],
-            label=col,
-        )
+    # Panel B: Headline 5-year capacity sweep (k = 1..5, 59 scored months)
+    ks = rolling_cap_df["k"].to_numpy()
+    w1_p = rolling_cap_df["w1_pooled_pct"].to_numpy()
+    a4_p = rolling_cap_df["all4_pooled_pct"].to_numpy()
+    gap_p = rolling_cap_df["pooled_gap_pp"].to_numpy()
+    gap_m = rolling_cap_df["mean_monthly_gap_pp"].to_numpy()
+    n_sc = int(rolling_cap_df["n_test_scored"].iloc[0])
+
+    ax2.plot(ks, w1_p, marker="^", lw=2.3, ms=6.8, color=PALETTE["teal"], label="First week only (pooled)")
+    ax2.plot(ks, a4_p, marker="o", lw=2.1, ms=6.2, color=PALETTE["navy"], label="All four weeks (pooled)")
+    for kv, yw, ya, gp, gm in zip(ks, w1_p, a4_p, gap_p, gap_m):
+        top_y = max(yw, ya)
+        lbl = f"{gp:+.1f} pp\n(eq-mo {gm:+.1f})"
+        if kv == 1:
+            ax2.text(kv + 0.14, top_y + 3.0, lbl, ha="center", va="bottom", fontsize=7.6, color=PALETTE["slate"])
+        elif kv == 2:
+            ax2.text(kv + 0.12, min(yw, ya) - 3.5, lbl, ha="center", va="top", fontsize=7.6, color=PALETTE["slate"])
+        else:
+            ax2.text(kv, top_y + 3.0, lbl, ha="center", va="bottom", fontsize=7.6, color=PALETTE["slate"])
     ax2.set_xticks(ks)
-    ax2.set_ylim(0, 92)
-    ax2.set_xlabel("Selection capacity (k counties)")
-    ax2.set_ylabel("Held-out first-week coverage (%)")
+    ax2.set_xlim(0.7, 5.35)
+    ax2.set_ylim(0, 78)
+    ax2.set_xlabel("Selection capacity (k counties selected annually)")
+    ax2.set_ylabel(f"Pooled {n_sc}-month first-week coverage (%)")
     ax2.set_title(
-        "B. FY2025 (10-Mo. Train): Capacity Sweep (k = 1 to 5)",
+        f"B. Headline 5-Yr Capacity Sweep (k = 1–5; {n_sc} Scored Months)",
         loc="left",
         color=PALETTE["navy"],
-        fontsize=10.2,
+        fontsize=9.9,
         pad=42,
     )
     ax2.grid(axis="y", ls=":", color=PALETTE["grid_gray"])
     ax2.legend(
-        loc="lower right", frameon=True, facecolor="white", edgecolor=PALETTE["grid_gray"], fontsize=8.5
+        loc="lower right", frameon=True, facecolor="white", edgecolor=PALETTE["grid_gray"], fontsize=8.4
     )
 
     fig.tight_layout(w_pad=2.4)
@@ -207,7 +210,7 @@ def plot_month_sensitivity(
     baseline_diff_pp: float,
     out_path: Path,
 ) -> None:
-    """Figure 3: Paired W1-minus-All4 sensitivity under evaluation vs. training month deletion."""
+    """Figure 3: Paired W1-minus-All4 sensitivity under evaluation vs. training cycle deletion."""
     _apply_style()
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.8, 5.2), sharey=True)
 
@@ -278,7 +281,6 @@ def plot_month_sensitivity(
                     zorder=5,
                 )
 
-        # Clean non-overlapping annual ticks on x-axis
         jan_idx = [i for i, c in enumerate(df_s["cycle_removed"]) if c.endswith("-01")]
         tick_idx = ([0] + jan_idx) if (not jan_idx or jan_idx[0] >= 7) else jan_idx
         ax.set_xticks(tick_idx)
@@ -289,14 +291,13 @@ def plot_month_sensitivity(
         n_rev = int(rev.sum())
         lo, hi = float(vals.min()), float(vals.max())
         ax.set_title(
-            f"{title}\n{len(df_s)} deletions · {n_rev} reversal{'s' if n_rev != 1 else ''} · range {lo:+.2f} to {hi:+.2f} pp",
+            f"{title}\n{len(df_s)} cycle deletions · {n_rev} reversal{'s' if n_rev != 1 else ''} · range {lo:+.2f} to {hi:+.2f} pp",
             loc="left",
             color=PALETTE["navy"],
-            fontsize=10.0,
+            fontsize=9.9,
             pad=10,
         )
 
-    # Identify min/max points programmatically for Panel A & Panel B
     test_min_cyc = str(
         delete_test_df.loc[delete_test_df["diff_w1_minus_all4_pp"].idxmin(), "cycle_removed"]
     )
@@ -307,17 +308,14 @@ def plot_month_sensitivity(
     ann_a = [(test_min_cyc, (4.5, -3.5), test_min_cyc)]
     ann_b: list[tuple[str, tuple[float, float], str]] = []
     for idx_r, r_cyc in enumerate(reversals):
-        if idx_r == 0:
-            dx, dy = 3.2, -0.4
-        else:
-            dx, dy = 2.0, -2.8
+        dx, dy = (3.2, -0.4) if idx_r == 0 else (2.0, -2.8)
         ann_b.append((r_cyc, (dx, dy), r_cyc))
     ann_b.append((train_max_cyc, (2.2, -0.6), train_max_cyc))
 
     _scatter_panel(
         ax1,
         delete_test_df,
-        "A. Delete One Evaluation Month (Annual Lists Fixed)",
+        "A. Delete One Evaluation Cycle (Annual Lists Fixed)",
         "Evaluation cycle removed (chronological)",
         ann_a,
     )
@@ -329,7 +327,7 @@ def plot_month_sensitivity(
     _scatter_panel(
         ax2,
         delete_train_df,
-        "B. Delete One Training Month (Reselect Lists, Eval Fixed)",
+        "B. Delete One Training Cycle (Reselect Lists, Eval Fixed)",
         "Historical training cycle removed (chronological)",
         ann_b,
     )
@@ -341,8 +339,8 @@ def plot_month_sensitivity(
     fig.text(
         0.02,
         0.015,
-        "Paired 5-year rolling evaluation (FY2021–FY2025, 15 screened counties, k=3). Each point deletes one month across all affected folds.",
-        fontsize=8.2,
+        "Paired 5-year rolling evaluation (FY2021–FY2025, 15 screened counties, k=3). Each point deletes one cycle across all affected folds (0/1,711 eval pairs reverse).",
+        fontsize=8.1,
         color=PALETTE["slate"],
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -352,43 +350,50 @@ def plot_month_sensitivity(
 
 def plot_ml_and_cross_week(
     w1_controls_df: pd.DataFrame,
+    common_date_df: pd.DataFrame,
     ml_summary: pd.DataFrame,
     tie_sensitivity: pd.DataFrame,
     out_path: Path,
 ) -> None:
-    """Figure 4: Cross-week negative controls and ML tie/target sensitivity vs. Online Hedge."""
+    """Figure 4: Calendar & cross-week controls and within-model ML/Hedge tie sensitivity."""
     _apply_style()
     fig, (ax1, ax2) = plt.subplots(
-        1, 2, figsize=(14.0, 5.4), gridspec_kw={"width_ratios": [0.98, 1.15]}
+        1, 2, figsize=(15.0, 5.8), gridspec_kw={"width_ratios": [0.96, 1.12]}
     )
 
-    # Panel A: Cross-week historical ranking controls predicting future W1 (59 scored months)
-    cw = w1_controls_df.sort_values("future_w1_pooled_pct", ascending=True).reset_index(drop=True)
-    n_scored_cw = int(cw["n_scored_months"].iloc[0])
-    y1 = np.arange(len(cw))
-    colors_a = [
-        PALETTE["teal"]
-        if p == "Week 1 only"
-        else (PALETTE["navy"] if p == "All four weeks" else PALETTE["light_gray"])
-        for p in cw["predictor"]
+    # Panel A: Combine common-date controls (Common 5th, Common 1st) with week-of-cycle controls
+    cd_map = common_date_df.set_index("calendar")
+    cw_rows = [
+        ("Common 5th in all states*", float(cd_map.loc["common_day_5", "coverage_pct"]), PALETTE["orange"]),
+        ("State SNAP schedule (Week 1)", float(cd_map.loc["state_schedule", "coverage_pct"]), PALETTE["teal"]),
+        ("Common 1st in all states", float(cd_map.loc["common_day_1", "coverage_pct"]), PALETTE["gold"]),
     ]
-    ax1.barh(y1, cw["future_w1_pooled_pct"], height=0.58, color=colors_a)
-    for pos, val in zip(y1, cw["future_w1_pooled_pct"]):
-        ax1.text(val + 0.7, pos, f"{val:.2f}%", va="center", fontsize=8.7, color=PALETTE["navy"])
-    ax1.set_yticks(y1, cw["predictor"])
-    ax1.set_xlim(0, float(cw["future_w1_pooled_pct"].max()) + 10.0)
-    ax1.set_xlabel(f"Pooled future Week 1 coverage (%, {n_scored_cw} scored months)")
+    for rec in w1_controls_df.itertuples():
+        if rec.predictor == "Week 1 only":
+            continue
+        col = PALETTE["navy"] if rec.predictor == "All four weeks" else PALETTE["light_gray"]
+        cw_rows.append((str(rec.predictor), float(rec.future_w1_pooled_pct), col))
+    cw_df = pd.DataFrame(cw_rows, columns=["label", "pct", "color"]).sort_values("pct", ascending=True)
+    n_scored_cw = int(w1_controls_df["n_scored_months"].iloc[0])
+
+    y1 = np.arange(len(cw_df))
+    ax1.barh(y1, cw_df["pct"], height=0.58, color=cw_df["color"].tolist())
+    for pos, val in zip(y1, cw_df["pct"]):
+        ax1.text(val + 0.7, pos, f"{val:.2f}%", va="center", fontsize=8.4, color=PALETTE["navy"])
+    ax1.set_yticks(y1, cw_df["label"], fontsize=8.7)
+    ax1.set_xlim(0, float(cw_df["pct"].max()) + 13.0)
+    ax1.set_xlabel(f"Pooled future issuance-week coverage (%, {n_scored_cw} scored months)")
     ax1.set_title(
-        f"A. Cross-Week Ranking Controls ({n_scored_cw} Future W1 Months)\nIdentical training dates, evaluation dates, and k = 3 capacity",
+        f"A. Historical Calendar & Cross-Week Controls ({n_scored_cw} Months)\nNon-W1 weeks lag W1, but Common 5th exceeds exact state alignment",
         loc="left",
         color=PALETTE["navy"],
-        fontsize=9.9,
+        fontsize=9.5,
         pad=10,
     )
     ax1.spines["left"].set_visible(False)
-    ax1.tick_params(length=0, pad=6)
+    ax1.tick_params(length=0, pad=5)
 
-    # Panel B: Curated diagnostic subset of monthly policies (tie-policy & target-scale sensitivity)
+    # Panel B: Within-model tie-breaking comparison (no cross-scale "same fitted tree" conflation)
     m_map = ml_summary.set_index("method")["pooled_coverage_pct"]
     n_scored_ml = int(ml_summary["n_scored"].iloc[0])
 
@@ -400,40 +405,52 @@ def plot_ml_and_cross_week(
         ]
         return float(hit["pooled_coverage_pct"].iloc[0])
 
-    selected_bars = [
-        ("Expanding W1 Only (baseline)", float(m_map["Expanding W1 Only"]), PALETTE["navy"]),
-        ("Online: Hedge Top-Expert", float(m_map["Online: Hedge Top-Expert"]), PALETTE["orange"]),
-        ("Online: Hedge Weighted Vote", float(m_map["Online: Hedge Weighted Vote"]), PALETTE["orange"]),
-        ("Tree (raw, asc FIPS tie)", _tie_val("Decision Tree", "raw", "ascending_fips"), PALETTE["teal"]),
-        ("Tree (log1p, +prior mean tie)", _tie_val("Decision Tree", "log1p", "prior_w1_mean"), PALETTE["teal"]),
-        ("GBM (raw, +prior mean tie)", _tie_val("Gradient Boosting", "raw", "prior_w1_mean"), PALETTE["purple"]),
-        ("Tree (raw, tie-averaged)", _tie_val("Decision Tree", "raw", "tie_averaged"), PALETTE["gold"]),
-        ("Tree (log1p, asc FIPS tie)", _tie_val("Decision Tree", "log1p", "ascending_fips"), PALETTE["purple"]),
-        ("GBM (log1p, +prior mean tie)", _tie_val("Gradient Boosting", "log1p", "prior_w1_mean"), PALETTE["purple"]),
-        ("Tree (log1p, tie-averaged)", _tie_val("Decision Tree", "log1p", "tie_averaged"), PALETTE["gold"]),
-        ("Tree (log1p, desc FIPS diagnostic)", _tie_val("Decision Tree", "log1p", "descending_fips"), PALETTE["slate"]),
-    ]
-    bar_df = pd.DataFrame(selected_bars, columns=["label", "pct", "color"]).sort_values(
-        "pct", ascending=True
-    )
+    # Keep grouped logically: Baselines/Hedge at top, Raw Tree group, Log Tree group
+    ordered_bars = [
+        ("Prior W1 Mean Only (tiebreaker)", float(m_map["Prior W1 Mean Only"]), PALETTE["navy"]),
+        ("Hedge Top-Expert (declared priority)", float(m_map["Online: Hedge Top-Expert"]), PALETTE["orange"]),
+        ("Hedge Top-Expert (tied-leader avg)", float(m_map["Online: Hedge Top-Expert (tie-avg)"]), PALETTE["gold"]),
+        ("Raw Tree: asc FIPS tie", _tie_val("Decision Tree", "raw", "ascending_fips"), PALETTE["teal"]),
+        ("Raw Tree: +prior mean tie", _tie_val("Decision Tree", "raw", "prior_w1_mean"), PALETTE["teal"]),
+        ("Raw Tree: equal tie-averaged", _tie_val("Decision Tree", "raw", "tie_averaged"), PALETTE["light_gray"]),
+        ("Raw Tree: desc FIPS (diagnostic)", _tie_val("Decision Tree", "raw", "descending_fips"), PALETTE["slate"]),
+        ("Log Tree: +prior mean tie", _tie_val("Decision Tree", "log1p", "prior_w1_mean"), PALETTE["purple"]),
+        ("Log Tree: asc FIPS tie", _tie_val("Decision Tree", "log1p", "ascending_fips"), PALETTE["purple"]),
+        ("Log Tree: equal tie-averaged", _tie_val("Decision Tree", "log1p", "tie_averaged"), PALETTE["light_gray"]),
+        ("Log Tree: desc FIPS (diagnostic)", _tie_val("Decision Tree", "log1p", "descending_fips"), PALETTE["slate"]),
+    ][::-1]
+    bar_df = pd.DataFrame(ordered_bars, columns=["label", "pct", "color"])
     y2 = np.arange(len(bar_df))
     ax2.barh(y2, bar_df["pct"], height=0.60, color=bar_df["color"].tolist())
+    # Subtle horizontal dividers between Baselines/Hedge, Raw Tree, and Log Tree groups
+    ax2.axhline(3.5, color=PALETTE["grid_gray"], lw=0.9, ls="--")
+    ax2.axhline(7.5, color=PALETTE["grid_gray"], lw=0.9, ls="--")
     for pos, val in zip(y2, bar_df["pct"]):
-        ax2.text(val + 0.6, pos, f"{val:.2f}%", va="center", fontsize=8.4, color=PALETTE["navy"])
-    ax2.set_yticks(y2, bar_df["label"], fontsize=8.7)
+        ax2.text(val + 0.6, pos, f"{val:.2f}%", va="center", fontsize=8.3, color=PALETTE["navy"])
+    ax2.set_yticks(y2, bar_df["label"], fontsize=8.6)
     ax2.set_xlim(0, float(bar_df["pct"].max()) + 9.5)
-    ax2.set_xlabel(f"Pooled monthly coverage (%, {n_scored_ml} scored months; Feb 2021 excluded)")
+    ax2.set_xlabel(f"Pooled monthly coverage (%, {n_scored_ml} scored months; scikit-learn reference)")
     ax2.set_title(
-        f"B. Selected Monthly Policies: Tie & Target Sensitivity ({n_scored_ml}m)\nSame fitted tree shifts widely by tie rule and log vs. raw scale",
+        f"B. Within-Model Tie Sensitivity: Hedge, Raw Tree & Log Tree ({n_scored_ml}m)\nTie rules shift each fixed model; neither tree beats its own tiebreaker",
         loc="left",
         color=PALETTE["navy"],
-        fontsize=9.9,
+        fontsize=9.5,
         pad=10,
     )
     ax2.spines["left"].set_visible(False)
     ax2.tick_params(length=0, pad=5)
 
-    fig.tight_layout(w_pad=2.6)
+    fig.subplots_adjust(left=0.16, right=0.985, top=0.86, bottom=0.145, wspace=0.56)
+    apr_sh = float(cd_map.loc["common_day_5", "april_2024_share_of_diff_pct"])
+    d5_no_apr = float(cd_map.loc["common_day_5", "excl_2024_04_pct"])
+    st_no_apr = float(cd_map.loc["state_schedule", "excl_2024_04_pct"])
+    fig.text(
+        0.02,
+        0.015,
+        f"*Common 5th advantage over state SNAP schedule is {apr_sh:.1f}% April 2024 (excl. Apr 2024: {d5_no_apr:.2f}% vs. {st_no_apr:.2f}%). Common-date controls share 10/17/26/36/46 train months.",
+        fontsize=8.0,
+        color=PALETTE["slate"],
+    )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path)
     plt.close(fig)

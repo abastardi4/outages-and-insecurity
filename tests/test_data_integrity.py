@@ -1,15 +1,17 @@
-"""Data integrity, missingness preservation, strict JSON, and Python 3.10+ notebook tests."""
+"""Data integrity, missingness preservation, strict JSON, provenance, and Py3.10+ notebook tests."""
 
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import re
-from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
+from snap_outage.cli import validate_reference_panel_agreement
 from snap_outage.config import DATA_PROC_DIR, DATA_REF_DIR, REPO_ROOT, RESULTS_DIR
 from snap_outage.prepare import load_reference_counties
 from snap_outage.timing import audit_peaks_above_mcc, compare_weeks, load_weeks
@@ -34,11 +36,9 @@ def test_panel_invariants(filename: str, expected_cycles: int) -> None:
     assert df["first72_n"].between(0, 288).all()
     assert df["day1_n"].between(0, 96).all()
     assert (df["week_n"] >= df["first72_n"]).all()
-    # Unreported weeks must remain NaN (never imputed as zero); recorded readings stay numeric
     assert df.loc[df["week_n"] == 0, "week_ch"].isna().all()
     assert df.loc[df["week_n"] > 0, "week_ch"].notna().all()
     assert (df["week_ch"].dropna() >= 0).all()
-    # Exact 168 elapsed UTC hours between consecutive weeks within every county-cycle
     starts = pd.to_datetime(df["start_utc"], utc=True)
     for (_, _), grp in df.assign(ts=starts).groupby(["fips", "cycle"]):
         diffs = grp.sort_values("week")["ts"].diff().dropna()
@@ -54,6 +54,30 @@ def test_february_2021_caledonia_missing_record_preserved() -> None:
     assert int(rec["blank_rows"]) == 1
     assert pd.isna(rec["week_ch"])
     assert not bool(rec["matched4"])
+
+
+def test_common_date_panel_matches_state_schedule_and_reference_agreement() -> None:
+    ref = load_reference_counties()
+    w2 = load_weeks(DATA_PROC_DIR / "county_weeks_2023_2025.csv")
+    w6 = load_weeks(DATA_PROC_DIR / "county_weeks_2019_2025.csv")
+    validate_reference_panel_agreement(ref, w2, w6)
+
+    bad_ref = ref.copy()
+    bad_ref.loc[0, "food_pct"] = 99.9
+    with pytest.raises(ValueError, match="food_pct mismatch"):
+        validate_reference_panel_agreement(bad_ref, w2, w6)
+
+    cd = pd.read_csv(DATA_PROC_DIR / "common_date_windows_2019_2025.csv", dtype={"fips": str})
+    cd["fips"] = cd["fips"].str.zfill(5)
+    cd_s = cd.sort_values(["fips", "cycle"]).reset_index(drop=True)
+    p_w1 = w6[w6["week"] == 1][["fips", "cycle", "week_ch"]].sort_values(["fips", "cycle"]).reset_index(drop=True)
+    np.testing.assert_allclose(
+        cd_s["state_schedule_w1_ch"].to_numpy(dtype=float),
+        p_w1["week_ch"].to_numpy(dtype=float),
+        atol=0.0,
+        rtol=0.0,
+        equal_nan=True,
+    )
 
 
 def test_full_vs_matched_snapshot_counts_and_audits() -> None:
@@ -73,6 +97,7 @@ def test_full_vs_matched_snapshot_counts_and_audits() -> None:
     assert (peaks["week_peak"] > peaks["customers_modeled"]).all()
 
     storm_audit = pd.read_csv(DATA_REF_DIR / "storm_week_slot_audit.csv", dtype={"fips": str})
+    assert len(storm_audit) == 13
     prov = storm_audit[(storm_audit["fips"] == "44007") & (storm_audit["cycle"] == "2025-07")]
     assert len(prov) == 1
     p = prov.iloc[0]
@@ -85,7 +110,7 @@ def test_full_vs_matched_snapshot_counts_and_audits() -> None:
     assert float(p["peak_ch_share_pct"]) == pytest.approx(42.2490, abs=1e-3)
 
 
-def test_strict_json_and_csv_agreement() -> None:
+def test_strict_json_provenance_all_13_storms_and_csv_agreement() -> None:
     summary_path = RESULTS_DIR / "summary.json"
     raw = summary_path.read_text(encoding="utf-8")
 
@@ -94,7 +119,25 @@ def test_strict_json_and_csv_agreement() -> None:
 
     data = json.loads(raw, parse_constant=_reject_constant)
     assert data["solver"]["solver"] == "gurobi"
-    assert "provenance" in data and "input_sha256" in data["provenance"]
+    prov = data["provenance"]
+    assert isinstance(prov["source_sha256"], str) and len(prov["source_sha256"]) == 64
+    hashes = prov["input_sha256"]
+    assert "storm_week_slot_audit.csv" in hashes
+    assert "common_date_windows_2019_2025.csv" in hashes
+    for fname, expected in hashes.items():
+        found = list((REPO_ROOT / "data").glob(f"*/{fname}"))
+        assert len(found) == 1
+        assert hashlib.sha256(found[0].read_bytes()).hexdigest() == expected
+
+    # All 13 storm audit rows must be present in summary.json including Providence Jul 2025
+    storms = data["storm_week_slot_audit"]
+    assert len(storms) == 13
+    prov_rows = [r for r in storms if str(r["fips"]) == "44007" and r["cycle"] == "2025-07"]
+    assert len(prov_rows) == 1
+    assert int(prov_rows[0]["numeric_slots"]) == 488
+    assert int(prov_rows[0]["blank_slots"]) == 39
+    assert int(prov_rows[0]["absent_slots"]) == 145
+    assert int(prov_rows[0]["longest_absent_slots"]) == 44
 
     # Oracle inapplicable win counts must be JSON null (None), never NaN
     oracle_row = next(r for r in data["rolling_5yr_abs"] if r["rule"] == "Ex-post Oracle")
@@ -102,7 +145,6 @@ def test_strict_json_and_csv_agreement() -> None:
     assert oracle_row["years_outright_best"] is None
     assert oracle_row["years_split_credit"] is None
 
-    # Cross-check JSON vs committed CSV
     csv_abs = pd.read_csv(RESULTS_DIR / "rolling_5yr_summary_abs.csv").set_index("rule")
     for rec in data["rolling_5yr_abs"]:
         assert rec["pooled_coverage_pct"] == pytest.approx(

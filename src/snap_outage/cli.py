@@ -31,6 +31,7 @@ from snap_outage.figures import (
     plot_month_sensitivity,
 )
 from snap_outage.ml_online import (
+    HEDGE_DEFAULT_EXPERTS,
     run_expanding_ml_and_online_learning,
     run_fy2025_monthly_ml,
 )
@@ -51,15 +52,20 @@ from snap_outage.timing import (
     window_sensitivity,
 )
 from snap_outage.validation import (
+    build_cycle_eligibility_table,
     capacity_sweep,
     common_calendar_screening_comparison,
+    common_date_calendar_controls,
     cross_week_prediction_matrix,
+    eligibility_crossover_audit,
     evaluate_picks,
     leave_one_test_month_out,
     normalization_cross_evaluation,
     paired_month_deletion_sensitivity,
+    rolling_5yr_decision_diagnostics,
     rolling_multiyear_backtest,
     split_history_with_audit,
+    state_matched_screen_benchmark,
 )
 
 
@@ -71,20 +77,67 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def _git_revision() -> str | None:
+def _source_digest() -> str:
+    """Deterministic SHA-256 over all installed snap_outage Python modules (works inside wheels)."""
+    pkg_dir = Path(__file__).resolve().parent
+    h = hashlib.sha256()
+    for py_file in sorted(pkg_dir.glob("*.py")):
+        h.update(py_file.name.encode("utf-8"))
+        h.update(b"\0")
+        h.update(py_file.read_bytes())
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def _git_provenance() -> dict[str, object]:
+    """Return Git HEAD commit and clean/dirty state if inside a checkout, else None."""
     try:
-        proc = subprocess.run(
+        rev = subprocess.run(
             ["git", "rev-parse", "HEAD"],
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,
             check=False,
         )
-        if proc.returncode == 0:
-            return proc.stdout.strip()
+        if rev.returncode != 0:
+            return {"git_commit": None, "git_dirty": None}
+        st = subprocess.run(
+            ["git", "status", "--porcelain", "--", "src/", "data/", "pyproject.toml"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        dirty = bool(st.stdout.strip()) if st.returncode == 0 else None
+        return {"git_commit": rev.stdout.strip(), "git_dirty": dirty}
     except OSError:
-        pass
-    return None
+        return {"git_commit": None, "git_dirty": None}
+
+
+def validate_reference_panel_agreement(
+    ref: pd.DataFrame, weeks_2yr: pd.DataFrame, weeks_6yr: pd.DataFrame
+) -> None:
+    """Verify exact agreement of county FIPS, food-insecurity rates, and issuance days across inputs."""
+    ref_map = ref.set_index("fips")[["state", "food_pct", "state_food_pct", "issue_day"]].sort_index()
+    for label, panel in [("2yr", weeks_2yr), ("6yr", weeks_6yr)]:
+        p_meta = (
+            panel.drop_duplicates("fips")
+            .set_index("fips")[["state", "food_pct", "state_food_pct", "issue_day"]]
+            .sort_index()
+        )
+        if not ref_map.index.equals(p_meta.index):
+            raise ValueError(f"County FIPS mismatch between reference table and {label} panel")
+        if not (ref_map["state"] == p_meta["state"]).all():
+            raise ValueError(f"State label mismatch between reference table and {label} panel")
+        if not np.allclose(ref_map["food_pct"], p_meta["food_pct"], atol=1e-9):
+            raise ValueError(f"food_pct mismatch between reference table and {label} panel")
+        if not np.allclose(ref_map["state_food_pct"], p_meta["state_food_pct"], atol=1e-9):
+            raise ValueError(f"state_food_pct mismatch between reference table and {label} panel")
+        if not (ref_map["issue_day"].astype(int) == p_meta["issue_day"].astype(int)).all():
+            raise ValueError(f"issue_day mismatch between reference table and {label} panel")
+    # Ensure 2-year panel cycles are an exact subset of the 6-year panel
+    if not set(weeks_2yr["cycle"].unique()).issubset(set(weeks_6yr["cycle"].unique())):
+        raise ValueError("2-year panel contains cycles not present in 6-year panel")
 
 
 def _sanitize_for_json(obj: object) -> object:
@@ -140,14 +193,23 @@ def run_all(
     ref = load_reference_counties(data_dir=data_root)
     mcc_series = ref.set_index("fips")["customers_modeled"]
     labels = (ref.set_index("fips")["county"] + ", " + ref.set_index("fips")["state"]).to_dict()
+    # Derive cohort strictly from the authoritative reference table
+    focus_fips = sorted(ref.loc[ref["above_state"], "fips"].astype(str).tolist())
+    all_fips = sorted(ref["fips"].astype(str).tolist())
 
     path_2yr = proc_dir / "county_weeks_2023_2025.csv"
+    path_2yr_mid = proc_dir / "county_weeks_2023_2025_midnight.csv"
     path_6yr = proc_dir / "county_weeks_2019_2025.csv"
     path_6yr_mid = proc_dir / "county_weeks_2019_2025_midnight.csv"
+    path_common_dates = proc_dir / "common_date_windows_2019_2025.csv"
 
     weeks_2yr = load_weeks(path_2yr)
     weeks_6yr = load_weeks(path_6yr)
     weeks_6yr_mid = load_weeks(path_6yr_mid)
+    common_dates_df = pd.read_csv(path_common_dates, dtype={"fips": str})
+    common_dates_df["fips"] = common_dates_df["fips"].str.zfill(5)
+
+    validate_reference_panel_agreement(ref, weeks_2yr, weeks_6yr)
 
     # Phase 2: Timing exposure, sensitivity checks, and MCC peak audit
     cycles_2yr = compare_weeks(weeks_2yr)
@@ -174,8 +236,6 @@ def run_all(
     peaks_above_mcc.to_csv(results_dir / "peak_above_mcc_audit.csv", index=False)
 
     # Phase 3A: FY2025 (10-month training history) fixed-list evaluation and sensitivity
-    focus_fips = sorted(focus_2yr.index.tolist())
-    all_fips = sorted(ref["fips"].tolist())
     sp_short = split_history_with_audit(
         weeks_2yr, focus_fips, train_end=SHORT_TRAIN_END, test_start=SHORT_TEST_START
     )
@@ -289,7 +349,7 @@ def run_all(
     )
     full_ledger.to_csv(results_dir / "rolling_5yr_decision_ledger.csv", index=False)
 
-    # Phase 3C: Paired month-deletion sensitivity, cross-week controls, normalization cross-eval, common calendar
+    # Phase 3C: Paired deletion, calendar/cross-week controls, eligibility crossover, diagnostics, screen benchmark
     paired_del = paired_month_deletion_sensitivity(weeks_6yr, focus_fips, k=3)
     paired_del["delete_test"].to_csv(results_dir / "paired_delete_test.csv", index=False)
     paired_del["delete_train"].to_csv(results_dir / "paired_delete_train.csv", index=False)
@@ -301,6 +361,13 @@ def run_all(
     w1_controls.to_csv(results_dir / "cross_week_controls_w1.csv", index=False)
     matrix_4x4.to_csv(results_dir / "cross_week_matrix_4x4.csv", index=False)
 
+    cd_summary, cd_detail, cd_month = common_date_calendar_controls(
+        weeks_6yr, common_dates_df, focus_fips, k=3, county_labels=labels
+    )
+    cd_summary.to_csv(results_dir / "common_date_controls_summary.csv", index=False)
+    cd_detail.to_csv(results_dir / "common_date_controls_detail.csv", index=False)
+    cd_month.to_csv(results_dir / "common_date_controls_by_month.csv", index=False)
+
     norm_cross, norm_cross_annual = normalization_cross_evaluation(
         weeks_6yr, focus_fips, mcc_series, k=3, county_labels=labels
     )
@@ -310,12 +377,37 @@ def run_all(
     common_cal = common_calendar_screening_comparison(weeks_6yr, focus_fips, all_fips, k=3)
     common_cal.to_csv(results_dir / "common_calendar_screening.csv", index=False)
 
+    cycle_elig = build_cycle_eligibility_table(weeks_6yr, focus_fips, all_fips)
+    cycle_elig.to_csv(results_dir / "cycle_eligibility_audit.csv", index=False)
+
+    elig_cross_sum, elig_cross_picks = eligibility_crossover_audit(
+        weeks_6yr, focus_fips, all_fips, k=3, county_labels=labels
+    )
+    elig_cross_sum.to_csv(results_dir / "eligibility_crossover.csv", index=False)
+    elig_cross_picks.to_csv(results_dir / "eligibility_crossover_picks.csv", index=False)
+
+    roll_cap, roll_diag, paired_two = rolling_5yr_decision_diagnostics(
+        weeks_6yr, weeks_6yr_mid, focus_fips, k=3
+    )
+    roll_cap.to_csv(results_dir / "rolling_5yr_capacity_sweep.csv", index=False)
+    roll_diag.to_csv(results_dir / "rolling_5yr_sensitivity_diagnostics.csv", index=False)
+    paired_two.to_csv(results_dir / "paired_two_eval_months.csv", index=False)
+
+    state_screens = state_matched_screen_benchmark(weeks_6yr, ref, focus_fips, k=3)
+    state_screens.to_csv(results_dir / "state_matched_screens.csv", index=False)
+
     # Phase 4: Monthly ML (2-yr short & 59-scored expanding) and Online Hedge
     ml_fy25_monthly, ml_fy25_summary = run_fy2025_monthly_ml(
         weeks_2yr, focus_fips, w1_tr_2.index, test_2, k=3
     )
     ml_exp = run_expanding_ml_and_online_learning(
-        weeks_6yr, focus_fips, eval_start="2020-10", eval_end="2025-09", k=3, eta=2.0
+        weeks_6yr,
+        focus_fips,
+        eval_start="2020-10",
+        eval_end="2025-09",
+        k=3,
+        eta=2.0,
+        expert_priority=HEDGE_DEFAULT_EXPERTS,
     )
 
     ml_fy25_monthly.to_csv(results_dir / "fy2025_monthly_ml.csv")
@@ -325,7 +417,9 @@ def run_all(
     ml_exp.decision_ledger.to_csv(results_dir / "expanding_ml_online_ledger.csv", index=False)
     ml_exp.county_scores.to_csv(results_dir / "expanding_ml_county_scores.csv", index=False)
     ml_exp.tie_sensitivity.to_csv(results_dir / "ml_tie_sensitivity.csv", index=False)
+    ml_exp.tree_ablation.to_csv(results_dir / "ml_tree_ablation.csv", index=False)
     ml_exp.hedge_weights.to_csv(results_dir / "hedge_online_weights.csv")
+    ml_exp.hedge_tie_orders.to_csv(results_dir / "hedge_tie_orders.csv", index=False)
 
     # Figures (4 clean graphics with 100% programmatic annotations)
     abs_map = roll_abs.summary.set_index("rule")["pooled_coverage_pct"]
@@ -333,7 +427,7 @@ def run_all(
 
     plot_county_timing(focus_2yr, focus_6yr, figures_dir / "county_timing.png")
     plot_decision_comparison(
-        scores_base, omit_base.loc["2025-07"], cap_base, figures_dir / "decision_comparison.png"
+        scores_base, omit_base.loc["2025-07"], roll_cap, figures_dir / "decision_comparison.png"
     )
     plot_month_sensitivity(
         paired_del["delete_test"],
@@ -342,13 +436,17 @@ def run_all(
         figures_dir / "month_sensitivity.png",
     )
     plot_ml_and_cross_week(
-        w1_controls, ml_exp.summary, ml_exp.tie_sensitivity, figures_dir / "ml_and_cross_week.png"
+        w1_controls,
+        cd_summary,
+        ml_exp.summary,
+        ml_exp.tie_sensitivity,
+        figures_dir / "ml_and_cross_week.png",
     )
 
-    # Storm-week audit metadata if present in data/reference/
+    # Export ALL 13 storm audit rows (including focal Providence July 2025 row 13)
     storm_audit_path = ref_dir / "storm_week_slot_audit.csv"
     storm_audit_records = (
-        records_for_json(pd.read_csv(storm_audit_path, dtype={"fips": str}).head(10))
+        records_for_json(pd.read_csv(storm_audit_path, dtype={"fips": str}))
         if storm_audit_path.exists()
         else []
     )
@@ -357,18 +455,25 @@ def run_all(
         ref_dir / "county_food_insecurity.csv",
         ref_dir / "eagle_i_coverage_nh_ri_vt.csv",
         ref_dir / "eagle_i_dqi_fema1.csv",
+        storm_audit_path,
         path_2yr,
+        path_2yr_mid,
         path_6yr,
         path_6yr_mid,
+        path_common_dates,
     ]
-    input_sha256 = {
-        p.name: _sha256(p) for p in input_files if p.exists()
-    }
+    input_sha256 = {p.name: _sha256(p) for p in input_files if p.exists()}
+
+    hw_scored = ml_exp.hedge_weights[ml_exp.hedge_weights["outcome_eligible"]]
+    git_info = _git_provenance()
 
     summary = {
         "provenance": {
-            "git_commit": _git_revision(),
+            "git_commit": git_info["git_commit"],
+            "git_dirty": git_info["git_dirty"],
+            "source_sha256": _source_digest(),
             "python_version": platform.python_version(),
+            "platform": platform.platform(),
             "packages": {
                 "gurobipy": smeta["version"],
                 "pandas": pd.__version__,
@@ -380,6 +485,7 @@ def run_all(
             "study_tz": STUDY_TZ,
             "default_anchor_hour": DEFAULT_ANCHOR_HOUR,
             "ml_random_seeds": {"fy2025_tree": 0, "expanding_ml": 42},
+            "hedge_expert_priority": HEDGE_DEFAULT_EXPERTS,
             "input_sha256": input_sha256,
         },
         "solver": smeta,
@@ -429,9 +535,22 @@ def run_all(
         "rolling_5yr_abs": records_for_json(roll_abs.summary),
         "rolling_5yr_per1k": records_for_json(roll_rate.summary),
         "rolling_5yr_unscreened29": records_for_json(roll_all29.summary),
+        "rolling_5yr_capacity_sweep": records_for_json(roll_cap),
+        "rolling_5yr_sensitivity_diagnostics": records_for_json(roll_diag),
+        "paired_two_eval_months_summary": {
+            "n_pairs": int(len(paired_two)),
+            "n_reversals": int(paired_two["reversal"].sum()),
+            "min_diff_pp": round(float(paired_two["diff_w1_minus_all4_pp"].min()), 4),
+            "min_pair": [
+                str(paired_two.iloc[0]["cycle_a"]),
+                str(paired_two.iloc[0]["cycle_b"]),
+            ],
+        },
         "paired_month_deletion": {
             mode: {
                 "n_runs": int(len(df)),
+                "n_no_op_runs": int(df["no_op"].sum()),
+                "no_op_cycles": df.loc[df["no_op"], "cycle_removed"].tolist(),
                 "n_reversals": int(df["reversal"].sum()),
                 "min_diff_pp": round(float(df["diff_w1_minus_all4_pp"].min()), 4),
                 "max_diff_pp": round(float(df["diff_w1_minus_all4_pp"].max()), 4),
@@ -439,12 +558,48 @@ def run_all(
             }
             for mode, df in paired_del.items()
         },
+        "common_date_controls": records_for_json(cd_summary),
         "cross_week_controls_w1": records_for_json(w1_controls),
         "cross_week_matrix_4x4": records_for_json(matrix_4x4),
+        "eligibility_crossover": records_for_json(elig_cross_sum),
         "normalization_cross_eval": records_for_json(norm_cross),
         "common_calendar_screening": records_for_json(common_cal),
+        "state_matched_screens": records_for_json(state_screens),
         "expanding_ml_online": records_for_json(ml_exp.summary),
         "ml_tie_sensitivity": records_for_json(ml_exp.tie_sensitivity),
+        "ml_tree_ablation": records_for_json(ml_exp.tree_ablation),
+        "hedge_tie_summary": {
+            "n_scored": int(len(hw_scored)),
+            "months_single_leader": int((hw_scored["n_top_experts"] == 1).sum()),
+            "months_w1_sole_leader": int(
+                ((hw_scored["n_top_experts"] == 1) & (hw_scored["chosen_expert"] == "Expanding W1 Only")).sum()
+            ),
+            "months_tied_leaders": int((hw_scored["n_top_experts"] > 1).sum()),
+            "months_tied_same_set": int(
+                ((hw_scored["n_top_experts"] > 1) & (hw_scored["n_distinct_top_lists"] == 1)).sum()
+            ),
+            "months_tied_competing_sets": int(hw_scored["expert_split_tie"].sum()),
+            "competing_set_cycles": hw_scored.index[hw_scored["expert_split_tie"]].tolist(),
+            "n_priority_orders": int(len(ml_exp.hedge_tie_orders)),
+            "min_order_pct": round(float(ml_exp.hedge_tie_orders["pooled_coverage_pct"].min()), 4),
+            "max_order_pct": round(float(ml_exp.hedge_tie_orders["pooled_coverage_pct"].max()), 4),
+            "published_order_pct": round(
+                float(
+                    ml_exp.summary.set_index("method").loc[
+                        "Online: Hedge Top-Expert", "pooled_coverage_pct"
+                    ]
+                ),
+                4,
+            ),
+            "tied_leader_equal_avg_pct": round(
+                float(
+                    ml_exp.summary.set_index("method").loc[
+                        "Online: Hedge Top-Expert (tie-avg)", "pooled_coverage_pct"
+                    ]
+                ),
+                4,
+            ),
+        },
         "storm_week_slot_audit": storm_audit_records,
     }
 

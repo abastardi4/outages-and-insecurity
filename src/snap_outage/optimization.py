@@ -1,22 +1,16 @@
 """Phase 3: Exact Operations Research and Robust Optimization Suite (Gurobi).
 
 All optimization models are formulated as Mixed-Integer Linear Programs (MILPs)
-and solved to 0.0% optimality gap in Gurobi (`gurobipy`), with deterministic
-lexicographic tie-breaking by ascending FIPS code (without perturbing the
-primary objective value returned).
+and solved to 0.0% relative optimality gap in Gurobi (`gurobipy`), with deterministic
+lexicographic tie-breaking by ascending FIPS code (without perturbing returned
+primary objective values).
 
-Selection rules:
-1. All four weeks            : Historical ranking across weeks 1-4.
-2. First week only           : Historical ranking across week 1 only (Gamma=0).
-3. Omit largest month (G=1)  : Exact Gamma-robust MILP omitting the subset's largest month.
-4. Multi-storm robust (G=2,3): Exact Gamma-robust MILP omitting the subset's Gamma largest months.
-5. CVaR-50% lower tail       : Exact Rockafellar-Uryasev MILP maximizing the mean of the
-                               quietest (smallest) 50% of monthly totals for the chosen list.
-6. Minimax relative regret   : Exact MILP minimizing worst-case monthly fractional shortfall vs top-k.
-7. Hybrid 50/50 shrinkage    : Equal blend of week-1 and average-week burden.
-8. Log-dampened W1           : Ranking by sum_m log(1 + W_{i,m,1}).
-9. Median monthly W1         : Ranking by county median monthly first-week burden.
-10. Ex-post Oracle           : Hindsight top-k ceiling on the evaluation window.
+For raw quarter-hour Gamma-robust instances, values are scaled to exact integer
+quarter-hours during optimization and tie resolution so any quarter-hour objective
+difference (even 0.25 against 1e9) is strictly preserved. For continuous/normalized
+objectives (per-1k rates, CVaR, minimax regret), primary optimality is preserved
+within `max(abs(opt_val) * 1e-12, 1e-9)` and verified directly against the
+unperturbed selected objective.
 """
 
 from __future__ import annotations
@@ -42,6 +36,8 @@ class SelectionResult:
     objective_value: float
     solver: str
     status: str
+    tie_tolerance: float = 0.0
+    objective_gap: float = 0.0
 
 
 def _validate_matrix(first_train: pd.DataFrame, k: int) -> tuple[list[str], np.ndarray]:
@@ -66,6 +62,22 @@ def _validate_matrix(first_train: pd.DataFrame, k: int) -> tuple[list[str], np.n
     return ordered_cols, W
 
 
+def _is_quarter_hour_integer(W: np.ndarray) -> bool:
+    """Return True if all entries are exact quarter-hour multiples within float64 precision."""
+    scaled = 4.0 * W
+    rounded = np.round(scaled)
+    return bool(np.all(np.abs(scaled - rounded) <= 1e-9) and float(np.max(rounded)) <= 1e13)
+
+
+def _configure_tight_gurobi(model: gp.Model) -> None:
+    """Apply tight numerical tolerances to Gurobi MILP solves."""
+    model.setParam("MIPGap", 0.0)
+    model.setParam("MIPGapAbs", 0.0)
+    model.setParam("IntFeasTol", 1e-9)
+    model.setParam("FeasibilityTol", 1e-9)
+    model.setParam("OptimalityTol", 1e-9)
+
+
 def _lexicographic_fix_gurobi(
     model: gp.Model,
     x: gp.tupledict,
@@ -74,22 +86,19 @@ def _lexicographic_fix_gurobi(
     primary_expr: gp.LinExpr,
     opt_val: float,
     sense: int,
+    tol: float,
 ) -> list[int]:
     """Resolve exact primary-objective ties deterministically by ascending FIPS index.
 
-    Constrains the primary objective within a tight numerical tolerance of `opt_val`,
-    then sequentially checks whether each county i=0..N-1 can be fixed to x[i]=1 while
-    remaining optimal. Preserves the exact unperturbed primary optimum and guarantees
-    true lexicographic ascending-FIPS ordering regardless of input column order.
+    Constrains `primary_expr` within `tol` of `opt_val`, then sequentially tests fixing
+    each county i=0..N-1 to x[i]=1. Only OPTIMAL and INFEASIBLE statuses are accepted;
+    any other solver status raises RuntimeError.
     """
-    tol = max(abs(opt_val), 1.0) * 1e-9
     if sense == gp.GRB.MAXIMIZE:
         model.addConstr(primary_expr >= opt_val - tol, name="lex_preserve_opt")
     else:
         model.addConstr(primary_expr <= opt_val + tol, name="lex_preserve_opt")
 
-    # Fast check: check whether any strictly lexicographically earlier optimal solution exists
-    # by sequentially fixing x[i] = 1 when feasible until k variables are selected.
     model.setObjective(0.0, gp.GRB.MINIMIZE)
     chosen_idx: list[int] = []
     for i in range(N):
@@ -102,11 +111,17 @@ def _lexicographic_fix_gurobi(
         model.optimize()
         if model.Status == gp.GRB.OPTIMAL:
             chosen_idx.append(i)
-        else:
+        elif model.Status == gp.GRB.INFEASIBLE:
             x[i].LB = 0.0
             x[i].UB = 0.0
+        else:
+            raise RuntimeError(
+                f"Unexpected Gurobi status {model.Status} during lexicographic tie resolution at idx={i}"
+            )
     if len(chosen_idx) != k:
-        raise RuntimeError(f"Lexicographic tie resolution selected {len(chosen_idx)} != {k} counties")
+        raise RuntimeError(
+            f"Lexicographic tie resolution selected {len(chosen_idx)} != {k} counties"
+        )
     return chosen_idx
 
 
@@ -121,6 +136,13 @@ def exact_lower_cvar(monthly: np.ndarray, alpha: float) -> float:
     return float(total / q)
 
 
+def _exact_gamma_obj(W: np.ndarray, chosen_idx: list[int], gamma: int) -> float:
+    raw_monthly = W[:, chosen_idx].sum(axis=1)
+    if gamma > 0:
+        return float(raw_monthly.sum() - np.sort(raw_monthly)[-gamma:].sum())
+    return float(raw_monthly.sum())
+
+
 def solve_gamma_robust_milp(
     first_train: pd.DataFrame,
     k: int,
@@ -132,13 +154,15 @@ def solve_gamma_robust_milp(
     if not (0 <= gamma < M):
         raise ValueError(f"gamma={gamma} must satisfy 0 <= gamma < M={M}")
 
-    totals = W.sum(axis=0)
+    exact_qh = _is_quarter_hour_integer(W)
+    W_model = np.round(4.0 * W) if exact_qh else W
+    totals = W_model.sum(axis=0)
+
     with gp.Env(empty=True) as env:
         env.setParam("OutputFlag", 0)
         env.start()
         with gp.Model("gamma_robust", env=env) as model:
-            model.setParam("MIPGap", 0.0)
-            model.setParam("IntFeasTol", 1e-9)
+            _configure_tight_gurobi(model)
             x = model.addVars(N, vtype=gp.GRB.BINARY, name="x")
             theta = model.addVar(lb=0.0, name="theta")
             u = model.addVars(M, lb=0.0, name="u")
@@ -146,7 +170,7 @@ def solve_gamma_robust_milp(
             model.addConstr(gp.quicksum(x[i] for i in range(N)) == k, name="card")
             for m in range(M):
                 model.addConstr(
-                    theta + u[m] >= gp.quicksum(W[m, i] * x[i] for i in range(N)),
+                    theta + u[m] >= gp.quicksum(W_model[m, i] * x[i] for i in range(N)),
                     name=f"adv_{m}",
                 )
             primary_expr = (
@@ -158,40 +182,72 @@ def solve_gamma_robust_milp(
             model.optimize()
             if model.Status != gp.GRB.OPTIMAL:
                 raise RuntimeError(f"Gurobi Gamma-{gamma} status {model.Status}")
-            opt_val = float(model.ObjVal)
+
+            prim_idx = [i for i in range(N) if x[i].X > 0.5]
+            if exact_qh:
+                opt_val = float(round(_exact_gamma_obj(W_model, prim_idx, gamma)))
+                # Exact integer quarter-hours: any strictly worse subset differs by >= 1.0
+                tol = 0.25
+                reported_tol = 0.0
+            else:
+                opt_val = _exact_gamma_obj(W_model, prim_idx, gamma)
+                tol = max(abs(opt_val) * 1e-12, 1e-9)
+                reported_tol = tol
+
             chosen_idx = _lexicographic_fix_gurobi(
-                model, x, N, k, primary_expr, opt_val, gp.GRB.MAXIMIZE
+                model, x, N, k, primary_expr, opt_val, gp.GRB.MAXIMIZE, tol=tol
             )
 
     chosen = [cols[i] for i in chosen_idx]
-    raw_monthly = W[:, chosen_idx].sum(axis=1)
-    exact_obj = (
-        float(raw_monthly.sum() - np.sort(raw_monthly)[-gamma:].sum())
-        if gamma > 0
-        else float(raw_monthly.sum())
+    exact_obj = _exact_gamma_obj(W, chosen_idx, gamma)
+    prim_exact = _exact_gamma_obj(W, prim_idx, gamma)
+    obj_gap = max(0.0, prim_exact - exact_obj)
+    if exact_qh and obj_gap > 0.0:
+        raise RuntimeError(
+            f"Quarter-hour Gamma-{gamma} tie resolution lost optimality: gap={obj_gap}"
+        )
+    if not exact_qh and obj_gap > max(reported_tol * 10.0, 1e-8):
+        raise RuntimeError(
+            f"Continuous Gamma-{gamma} tie resolution exceeded tolerance: gap={obj_gap} > {reported_tol}"
+        )
+    return SelectionResult(
+        f"Gamma-{gamma} robust",
+        chosen,
+        exact_obj,
+        "gurobi",
+        "optimal",
+        tie_tolerance=reported_tol,
+        objective_gap=obj_gap,
     )
-    return SelectionResult(f"Gamma-{gamma} robust", chosen, exact_obj, "gurobi", "optimal")
 
 
 def solve_gamma_robust_bruteforce(
     first_train: pd.DataFrame, k: int, gamma: int = 1
 ) -> SelectionResult:
-    """Reference exhaustive enumeration with ascending-FIPS tie-breaking."""
+    """Reference exhaustive enumeration with strict ascending-FIPS tie-breaking."""
     cols, W = _validate_matrix(first_train, k)
     M, N = W.shape
     if not (0 <= gamma < M):
         raise ValueError(f"gamma={gamma} must satisfy 0 <= gamma < M={M}")
+    exact_qh = _is_quarter_hour_integer(W)
+    W_use = np.round(4.0 * W) if exact_qh else W
+
     best_score = -np.inf
     best_subset: list[str] = []
     for subset in combinations(range(N), k):
-        monthly = W[:, list(subset)].sum(axis=1)
+        monthly = W_use[:, list(subset)].sum(axis=1)
         removed = np.sort(monthly)[-gamma:].sum() if gamma > 0 else 0.0
         score = float(monthly.sum() - removed)
-        if score > best_score + 1e-9:
+        if exact_qh:
+            better = score > best_score
+        else:
+            better = score > best_score + max(abs(best_score) * 1e-12, 1e-12) if np.isfinite(best_score) else True
+        if better:
             best_score = score
             best_subset = [cols[i] for i in subset]
+    final_obj = best_score * 0.25 if exact_qh else best_score
     return SelectionResult(
-        f"Gamma-{gamma} brute-force", best_subset, best_score, "bruteforce", "optimal"
+        f"Gamma-{gamma} brute-force", best_subset, final_obj, "bruteforce", "optimal"
     )
 
 
@@ -210,8 +266,7 @@ def solve_cvar_milp(
         env.setParam("OutputFlag", 0)
         env.start()
         with gp.Model("cvar_coverage", env=env) as model:
-            model.setParam("MIPGap", 0.0)
-            model.setParam("IntFeasTol", 1e-9)
+            _configure_tight_gurobi(model)
             x = model.addVars(N, vtype=gp.GRB.BINARY, name="x")
             eta = model.addVar(lb=-gp.GRB.INFINITY, name="eta")
             v = model.addVars(M, lb=0.0, name="v")
@@ -226,15 +281,25 @@ def solve_cvar_milp(
             model.optimize()
             if model.Status != gp.GRB.OPTIMAL:
                 raise RuntimeError(f"Gurobi CVaR status {model.Status}")
+            prim_idx = [i for i in range(N) if x[i].X > 0.5]
+            prim_exact = exact_lower_cvar(W[:, prim_idx].sum(axis=1), alpha=alpha)
             opt_val = float(model.ObjVal)
+            tol = max(abs(opt_val) * 1e-12, 1e-9)
             chosen_idx = _lexicographic_fix_gurobi(
-                model, x, N, k, primary_expr, opt_val, gp.GRB.MAXIMIZE
+                model, x, N, k, primary_expr, opt_val, gp.GRB.MAXIMIZE, tol=tol
             )
 
     chosen = [cols[i] for i in chosen_idx]
     exact_obj = exact_lower_cvar(W[:, chosen_idx].sum(axis=1), alpha=alpha)
+    obj_gap = max(0.0, prim_exact - exact_obj)
     return SelectionResult(
-        f"CVaR-{int(round(alpha * 100))}%", chosen, exact_obj, "gurobi", "optimal"
+        f"CVaR-{int(round(alpha * 100))}%",
+        chosen,
+        exact_obj,
+        "gurobi",
+        "optimal",
+        tie_tolerance=tol,
+        objective_gap=obj_gap,
     )
 
 
@@ -258,8 +323,7 @@ def solve_minimax_regret_milp(
         env.setParam("OutputFlag", 0)
         env.start()
         with gp.Model("minimax_regret", env=env) as model:
-            model.setParam("MIPGap", 0.0)
-            model.setParam("IntFeasTol", 1e-9)
+            _configure_tight_gurobi(model)
             x = model.addVars(N, vtype=gp.GRB.BINARY, name="x")
             R = model.addVar(lb=0.0, name="R")
 
@@ -275,9 +339,17 @@ def solve_minimax_regret_milp(
             model.optimize()
             if model.Status != gp.GRB.OPTIMAL:
                 raise RuntimeError(f"Gurobi minimax regret status {model.Status}")
+            prim_idx = [i for i in range(N) if x[i].X > 0.5]
+            prim_sel = W_eff[:, prim_idx].sum(axis=1)
+            prim_exact = (
+                float(np.max(1.0 - prim_sel / y_star))
+                if relative
+                else float(np.max(y_star - prim_sel))
+            )
             opt_val = float(model.ObjVal)
+            tol = max(abs(opt_val) * 1e-12, 1e-9)
             chosen_idx = _lexicographic_fix_gurobi(
-                model, x, N, k, primary_expr, opt_val, gp.GRB.MINIMIZE
+                model, x, N, k, primary_expr, opt_val, gp.GRB.MINIMIZE, tol=tol
             )
 
     chosen = [cols[i] for i in chosen_idx]
@@ -287,12 +359,21 @@ def solve_minimax_regret_milp(
         if relative
         else float(np.max(y_star - monthly_sel))
     )
+    obj_gap = max(0.0, exact_regret - prim_exact)
     label = "Minimax rel. regret" if relative else "Minimax abs. regret"
-    return SelectionResult(label, chosen, exact_regret, "gurobi", "optimal")
+    return SelectionResult(
+        label,
+        chosen,
+        exact_regret,
+        "gurobi",
+        "optimal",
+        tie_tolerance=tol,
+        objective_gap=obj_gap,
+    )
 
 
 def _top_k_from_scores(scores: pd.Series, k: int) -> list[str]:
-    """Deterministic top-k selection breaking ties by ascending FIPS."""
+    """Deterministic top-k selection breaking exact ties by ascending FIPS."""
     df = pd.DataFrame(
         {"score": scores.to_numpy(dtype=float), "fips_tie": scores.index.astype(str)}
     )
