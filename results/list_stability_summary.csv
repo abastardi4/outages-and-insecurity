@@ -1,0 +1,7 @@
+train_availability_pool,rule,eligible_year_deletions,changed_lists,pct_changed,max_replacements,total_replacements,distinct_train_cycles,cycles_changing_any_year,years_changed_vs_other_pool,total_swaps_vs_other_pool
+15,First week only,143,9,6.293706293706293,1,9,48,4,3,3
+15,All four weeks,143,9,6.293706293706293,1,9,48,5,4,4
+15,Omit largest month,143,18,12.587412587412587,2,20,48,9,4,5
+29,First week only,93,5,5.376344086021505,2,6,32,2,3,3
+29,All four weeks,93,15,16.129032258064516,1,15,32,10,4,4
+29,Omit largest month,93,8,8.602150537634408,2,10,32,3,4,5

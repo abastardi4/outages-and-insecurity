@@ -1,8 +1,8 @@
 {
   "provenance": {
-    "git_commit": "8313716bc4a58625b1aa88ef5d2ffc84d6b286a2",
+    "git_commit": "f8bde09831258d9db9b34e7566bf3ccb7ef9bc70",
     "git_dirty": false,
-    "source_sha256": "7f6138e08d359245a33fad6c8228151905142784b074aa609840bee18e4f8a4e",
+    "source_sha256": "fed87af2ee0897d916834723d66ef741af292fd49e94a29824355b07ba36934f",
     "python_version": "3.14.0",
     "platform": "macOS-14.7.1-arm64-arm-64bit-Mach-O",
     "packages": {
@@ -1129,6 +1129,134 @@
       "april_2024_share_of_diff_pct": 97.11235424253266
     }
   ],
+  "calendar_controls_shared_mask": [
+    {
+      "mask": "original",
+      "predictor": "Week 1",
+      "train_counts": "10/19/28/38/48",
+      "n_scored": 59,
+      "captured_ch": 2450117.75,
+      "denominator_ch": 5434446.75,
+      "coverage_pct": 45.08495275991066
+    },
+    {
+      "mask": "original",
+      "predictor": "All four",
+      "train_counts": "10/19/28/38/48",
+      "n_scored": 59,
+      "captured_ch": 2187485.25,
+      "denominator_ch": 5434446.75,
+      "coverage_pct": 40.252216106450945
+    },
+    {
+      "mask": "original",
+      "predictor": "Week 2",
+      "train_counts": "10/19/28/38/48",
+      "n_scored": 59,
+      "captured_ch": 1858376.0,
+      "denominator_ch": 5434446.75,
+      "coverage_pct": 34.196231658724045
+    },
+    {
+      "mask": "original",
+      "predictor": "Week 3",
+      "train_counts": "10/19/28/38/48",
+      "n_scored": 59,
+      "captured_ch": 1689823.0,
+      "denominator_ch": 5434446.75,
+      "coverage_pct": 31.094664788094576
+    },
+    {
+      "mask": "original",
+      "predictor": "Week 4",
+      "train_counts": "10/19/28/38/48",
+      "n_scored": 59,
+      "captured_ch": 1345942.5,
+      "denominator_ch": 5434446.75,
+      "coverage_pct": 24.766872543189425
+    },
+    {
+      "mask": "original",
+      "predictor": "Weeks 2-4",
+      "train_counts": "10/19/28/38/48",
+      "n_scored": 59,
+      "captured_ch": 1259414.25,
+      "denominator_ch": 5434446.75,
+      "coverage_pct": 23.174654347289355
+    },
+    {
+      "mask": "shared",
+      "predictor": "Day 5 everywhere",
+      "train_counts": "10/17/26/36/46",
+      "n_scored": 59,
+      "captured_ch": 2720537.0,
+      "denominator_ch": 5434446.75,
+      "coverage_pct": 50.06097446810018
+    },
+    {
+      "mask": "shared",
+      "predictor": "Week 1",
+      "train_counts": "10/17/26/36/46",
+      "n_scored": 59,
+      "captured_ch": 2450117.75,
+      "denominator_ch": 5434446.75,
+      "coverage_pct": 45.08495275991066
+    },
+    {
+      "mask": "shared",
+      "predictor": "Day 1 everywhere",
+      "train_counts": "10/17/26/36/46",
+      "n_scored": 59,
+      "captured_ch": 2416968.0,
+      "denominator_ch": 5434446.75,
+      "coverage_pct": 44.474959663557286
+    },
+    {
+      "mask": "shared",
+      "predictor": "All four",
+      "train_counts": "10/17/26/36/46",
+      "n_scored": 59,
+      "captured_ch": 2187485.25,
+      "denominator_ch": 5434446.75,
+      "coverage_pct": 40.252216106450945
+    },
+    {
+      "mask": "shared",
+      "predictor": "Week 2",
+      "train_counts": "10/17/26/36/46",
+      "n_scored": 59,
+      "captured_ch": 1858376.0,
+      "denominator_ch": 5434446.75,
+      "coverage_pct": 34.196231658724045
+    },
+    {
+      "mask": "shared",
+      "predictor": "Week 3",
+      "train_counts": "10/17/26/36/46",
+      "n_scored": 59,
+      "captured_ch": 1689823.0,
+      "denominator_ch": 5434446.75,
+      "coverage_pct": 31.094664788094576
+    },
+    {
+      "mask": "shared",
+      "predictor": "Week 4",
+      "train_counts": "10/17/26/36/46",
+      "n_scored": 59,
+      "captured_ch": 1298643.0,
+      "denominator_ch": 5434446.75,
+      "coverage_pct": 23.89650795639869
+    },
+    {
+      "mask": "shared",
+      "predictor": "Weeks 2-4",
+      "train_counts": "10/17/26/36/46",
+      "n_scored": 59,
+      "captured_ch": 1259414.25,
+      "denominator_ch": 5434446.75,
+      "coverage_pct": 23.174654347289355
+    }
+  ],
   "cross_week_controls_w1": [
     {
       "predictor": "Week 1 only",
@@ -1332,6 +1460,383 @@
       "gamma1_robust_pct": 51.94525018591228
     }
   ],
+  "list_stability": [
+    {
+      "train_availability_pool": 15,
+      "rule": "First week only",
+      "eligible_year_deletions": 143,
+      "changed_lists": 9,
+      "pct_changed": 6.293706293706293,
+      "max_replacements": 1,
+      "total_replacements": 9,
+      "distinct_train_cycles": 48,
+      "cycles_changing_any_year": 4,
+      "years_changed_vs_other_pool": 3,
+      "total_swaps_vs_other_pool": 3
+    },
+    {
+      "train_availability_pool": 15,
+      "rule": "All four weeks",
+      "eligible_year_deletions": 143,
+      "changed_lists": 9,
+      "pct_changed": 6.293706293706293,
+      "max_replacements": 1,
+      "total_replacements": 9,
+      "distinct_train_cycles": 48,
+      "cycles_changing_any_year": 5,
+      "years_changed_vs_other_pool": 4,
+      "total_swaps_vs_other_pool": 4
+    },
+    {
+      "train_availability_pool": 15,
+      "rule": "Omit largest month",
+      "eligible_year_deletions": 143,
+      "changed_lists": 18,
+      "pct_changed": 12.587412587412587,
+      "max_replacements": 2,
+      "total_replacements": 20,
+      "distinct_train_cycles": 48,
+      "cycles_changing_any_year": 9,
+      "years_changed_vs_other_pool": 4,
+      "total_swaps_vs_other_pool": 5
+    },
+    {
+      "train_availability_pool": 29,
+      "rule": "First week only",
+      "eligible_year_deletions": 93,
+      "changed_lists": 5,
+      "pct_changed": 5.376344086021505,
+      "max_replacements": 2,
+      "total_replacements": 6,
+      "distinct_train_cycles": 32,
+      "cycles_changing_any_year": 2,
+      "years_changed_vs_other_pool": 3,
+      "total_swaps_vs_other_pool": 3
+    },
+    {
+      "train_availability_pool": 29,
+      "rule": "All four weeks",
+      "eligible_year_deletions": 93,
+      "changed_lists": 15,
+      "pct_changed": 16.129032258064516,
+      "max_replacements": 1,
+      "total_replacements": 15,
+      "distinct_train_cycles": 32,
+      "cycles_changing_any_year": 10,
+      "years_changed_vs_other_pool": 4,
+      "total_swaps_vs_other_pool": 4
+    },
+    {
+      "train_availability_pool": 29,
+      "rule": "Omit largest month",
+      "eligible_year_deletions": 93,
+      "changed_lists": 8,
+      "pct_changed": 8.602150537634408,
+      "max_replacements": 2,
+      "total_replacements": 10,
+      "distinct_train_cycles": 32,
+      "cycles_changing_any_year": 3,
+      "years_changed_vs_other_pool": 4,
+      "total_swaps_vs_other_pool": 5
+    }
+  ],
+  "eligibility_all_rules_59m": [
+    {
+      "rule": "Omit largest month",
+      "n_scored": 59,
+      "denominator_ch": 5434446.75,
+      "original_15_ch": 1839610.75,
+      "strict_29_ch": 2819997.5,
+      "net_diff_ch": 980386.75,
+      "original_15_pct": 33.850929719754824,
+      "strict_29_pct": 51.89116076995326,
+      "strict_minus_original_pp": 18.040231050198436,
+      "years_with_different_list": 4,
+      "rank_original_15": 8,
+      "rank_strict_29": 1
+    },
+    {
+      "rule": "First week only",
+      "n_scored": 59,
+      "denominator_ch": 5434446.75,
+      "original_15_ch": 2450117.75,
+      "strict_29_ch": 2734051.75,
+      "net_diff_ch": 283934.0,
+      "original_15_pct": 45.08495275991066,
+      "strict_29_pct": 50.30966123644509,
+      "strict_minus_original_pp": 5.224708476534431,
+      "years_with_different_list": 3,
+      "rank_original_15": 1,
+      "rank_strict_29": 2
+    },
+    {
+      "rule": "Hybrid 50/50 shrinkage",
+      "n_scored": 59,
+      "denominator_ch": 5434446.75,
+      "original_15_ch": 2450117.75,
+      "strict_29_ch": 2720537.0,
+      "net_diff_ch": 270419.25,
+      "original_15_pct": 45.08495275991066,
+      "strict_29_pct": 50.06097446810018,
+      "strict_minus_original_pp": 4.976021708189521,
+      "years_with_different_list": 4,
+      "rank_original_15": 1,
+      "rank_strict_29": 3
+    },
+    {
+      "rule": "All four weeks",
+      "n_scored": 59,
+      "denominator_ch": 5434446.75,
+      "original_15_ch": 2187485.25,
+      "strict_29_ch": 2377481.0,
+      "net_diff_ch": 189995.75,
+      "original_15_pct": 40.252216106450945,
+      "strict_29_pct": 43.74835396077807,
+      "strict_minus_original_pp": 3.4961378543271238,
+      "years_with_different_list": 4,
+      "rank_original_15": 5,
+      "rank_strict_29": 4
+    },
+    {
+      "rule": "Minimax rel. regret",
+      "n_scored": 59,
+      "denominator_ch": 5434446.75,
+      "original_15_ch": 2271601.25,
+      "strict_29_ch": 2098432.25,
+      "net_diff_ch": -173169.0,
+      "original_15_pct": 41.80004615925255,
+      "strict_29_pct": 38.61353963952264,
+      "strict_minus_original_pp": -3.1865065197299103,
+      "years_with_different_list": 4,
+      "rank_original_15": 4,
+      "rank_strict_29": 5
+    },
+    {
+      "rule": "Omit 3 largest (G=3)",
+      "n_scored": 59,
+      "denominator_ch": 5434446.75,
+      "original_15_ch": 1965198.25,
+      "strict_29_ch": 2093272.0,
+      "net_diff_ch": 128073.75,
+      "original_15_pct": 36.16188253201671,
+      "strict_29_pct": 38.51858517152643,
+      "strict_minus_original_pp": 2.35670263950972,
+      "years_with_different_list": 3,
+      "rank_original_15": 7,
+      "rank_strict_29": 6
+    },
+    {
+      "rule": "Omit 2 largest (G=2)",
+      "n_scored": 59,
+      "denominator_ch": 5434446.75,
+      "original_15_ch": 2052284.0,
+      "strict_29_ch": 2046537.75,
+      "net_diff_ch": -5746.25,
+      "original_15_pct": 37.76435936187985,
+      "strict_29_pct": 37.658621827511695,
+      "strict_minus_original_pp": -0.10573753436815281,
+      "years_with_different_list": 2,
+      "rank_original_15": 6,
+      "rank_strict_29": 7
+    },
+    {
+      "rule": "CVaR-50% lower tail",
+      "n_scored": 59,
+      "denominator_ch": 5434446.75,
+      "original_15_ch": 1547115.0,
+      "strict_29_ch": 1859684.5,
+      "net_diff_ch": 312569.5,
+      "original_15_pct": 28.468675307196634,
+      "strict_29_pct": 34.220309546689364,
+      "strict_minus_original_pp": 5.751634239492731,
+      "years_with_different_list": 3,
+      "rank_original_15": 10,
+      "rank_strict_29": 8
+    },
+    {
+      "rule": "Median monthly W1",
+      "n_scored": 59,
+      "denominator_ch": 5434446.75,
+      "original_15_ch": 1561755.75,
+      "strict_29_ch": 1695599.5,
+      "net_diff_ch": 133843.75,
+      "original_15_pct": 28.738081755976356,
+      "strict_29_pct": 31.200958956861616,
+      "strict_minus_original_pp": 2.4628772008852593,
+      "years_with_different_list": 2,
+      "rank_original_15": 9,
+      "rank_strict_29": 9
+    },
+    {
+      "rule": "Log-dampened W1",
+      "n_scored": 59,
+      "denominator_ch": 5434446.75,
+      "original_15_ch": 2362198.5,
+      "strict_29_ch": 1684999.0,
+      "net_diff_ch": -677199.5,
+      "original_15_pct": 43.467138582230106,
+      "strict_29_pct": 31.005897702466218,
+      "strict_minus_original_pp": -12.461240879763889,
+      "years_with_different_list": 1,
+      "rank_original_15": 3,
+      "rank_strict_29": 10
+    }
+  ],
+  "eligibility_event_sensitivity": [
+    {
+      "rule": "First week only",
+      "omitted_cycles": "none",
+      "n_scored_remaining": 59,
+      "denominator_ch": 5434446.75,
+      "original_15_ch": 2450117.75,
+      "strict_29_ch": 2734051.75,
+      "net_diff_ch": 283934.0,
+      "original_15_pct": 45.08495275991066,
+      "strict_29_pct": 50.30966123644509,
+      "strict_minus_original_pp": 5.224708476534431
+    },
+    {
+      "rule": "First week only",
+      "omitted_cycles": "2024-04",
+      "n_scored_remaining": 58,
+      "denominator_ch": 3661157.5,
+      "original_15_ch": 1631983.25,
+      "strict_29_ch": 1653306.75,
+      "net_diff_ch": 21323.5,
+      "original_15_pct": 44.57560894334647,
+      "strict_29_pct": 45.15803403704976,
+      "strict_minus_original_pp": 0.5824250937032929
+    },
+    {
+      "rule": "First week only",
+      "omitted_cycles": "2020-12",
+      "n_scored_remaining": 58,
+      "denominator_ch": 4749041.5,
+      "original_15_ch": 2224001.5,
+      "strict_29_ch": 2507935.5,
+      "net_diff_ch": 283934.0,
+      "original_15_pct": 46.83053411935861,
+      "strict_29_pct": 52.80929846580621,
+      "strict_minus_original_pp": 5.978764346447598
+    },
+    {
+      "rule": "First week only",
+      "omitted_cycles": "2024-04|2020-12",
+      "n_scored_remaining": 57,
+      "denominator_ch": 2975752.25,
+      "original_15_ch": 1405867.0,
+      "strict_29_ch": 1427190.5,
+      "net_diff_ch": 21323.5,
+      "original_15_pct": 47.24408760843582,
+      "strict_29_pct": 47.96066271982152,
+      "strict_minus_original_pp": 0.7165751113857013
+    },
+    {
+      "rule": "All four weeks",
+      "omitted_cycles": "none",
+      "n_scored_remaining": 59,
+      "denominator_ch": 5434446.75,
+      "original_15_ch": 2187485.25,
+      "strict_29_ch": 2377481.0,
+      "net_diff_ch": 189995.75,
+      "original_15_pct": 40.252216106450945,
+      "strict_29_pct": 43.74835396077807,
+      "strict_minus_original_pp": 3.4961378543271238
+    },
+    {
+      "rule": "All four weeks",
+      "omitted_cycles": "2024-04",
+      "n_scored_remaining": 58,
+      "denominator_ch": 3661157.5,
+      "original_15_ch": 1369350.75,
+      "strict_29_ch": 1559346.5,
+      "net_diff_ch": 189995.75,
+      "original_15_pct": 37.40212624013034,
+      "strict_29_pct": 42.59162573584993,
+      "strict_minus_original_pp": 5.189499495719588
+    },
+    {
+      "rule": "All four weeks",
+      "omitted_cycles": "2020-12",
+      "n_scored_remaining": 58,
+      "denominator_ch": 4749041.5,
+      "original_15_ch": 2131822.0,
+      "strict_29_ch": 2134423.75,
+      "net_diff_ch": 2601.75,
+      "original_15_pct": 44.88952139079012,
+      "strict_29_pct": 44.944306129984334,
+      "strict_minus_original_pp": 0.05478473919421134
+    },
+    {
+      "rule": "All four weeks",
+      "omitted_cycles": "2024-04|2020-12",
+      "n_scored_remaining": 57,
+      "denominator_ch": 2975752.25,
+      "original_15_ch": 1313687.5,
+      "strict_29_ch": 1316289.25,
+      "net_diff_ch": 2601.75,
+      "original_15_pct": 44.14640029256468,
+      "strict_29_pct": 44.23383196635405,
+      "strict_minus_original_pp": 0.087431673789375
+    },
+    {
+      "rule": "Omit largest month",
+      "omitted_cycles": "none",
+      "n_scored_remaining": 59,
+      "denominator_ch": 5434446.75,
+      "original_15_ch": 1839610.75,
+      "strict_29_ch": 2819997.5,
+      "net_diff_ch": 980386.75,
+      "original_15_pct": 33.850929719754824,
+      "strict_29_pct": 51.89116076995326,
+      "strict_minus_original_pp": 18.040231050198436
+    },
+    {
+      "rule": "Omit largest month",
+      "omitted_cycles": "2024-04",
+      "n_scored_remaining": 58,
+      "denominator_ch": 3661157.5,
+      "original_15_ch": 1432125.75,
+      "strict_29_ch": 1739252.5,
+      "net_diff_ch": 307126.75,
+      "original_15_pct": 39.1167479137404,
+      "strict_29_pct": 47.50553615898797,
+      "strict_minus_original_pp": 8.388788245247575
+    },
+    {
+      "rule": "Omit largest month",
+      "omitted_cycles": "2020-12",
+      "n_scored_remaining": 58,
+      "denominator_ch": 4749041.5,
+      "original_15_ch": 1806581.25,
+      "strict_29_ch": 2462672.75,
+      "net_diff_ch": 656091.5,
+      "original_15_pct": 38.04096574013935,
+      "strict_29_pct": 51.856206141807775,
+      "strict_minus_original_pp": 13.815240401668426
+    },
+    {
+      "rule": "Omit largest month",
+      "omitted_cycles": "2024-04|2020-12",
+      "n_scored_remaining": 57,
+      "denominator_ch": 2975752.25,
+      "original_15_ch": 1399096.25,
+      "strict_29_ch": 1381927.75,
+      "net_diff_ch": -17168.5,
+      "original_15_pct": 47.016556905905055,
+      "strict_29_pct": 46.439610353986964,
+      "strict_minus_original_pp": -0.5769465519180912
+    }
+  ],
+  "gamma1_crossover_pairs_summary": {
+    "n_pairs": 1711,
+    "n_reversals": 1,
+    "min_diff_pp": -0.5769,
+    "min_pair": [
+      "2020-12",
+      "2024-04"
+    ]
+  },
   "normalization_cross_eval": [
     {
       "train_unit": "per_1k_mcc_2022",
