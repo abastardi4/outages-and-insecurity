@@ -1457,3 +1457,363 @@ def state_matched_screen_benchmark(
                 }
             )
     return pd.DataFrame(rows)
+
+
+def list_stability_audit(
+    weeks_multiyear: pd.DataFrame,
+    focus_fips: list[str] | pd.Index,
+    all_fips: list[str] | pd.Index,
+    k: int = 3,
+    eval_years: list[int] | None = None,
+    county_labels: dict[str, str] | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Measure direct county-list turnover under single historical-cycle deletion and history-mask changes."""
+    if eval_years is None:
+        eval_years = [2021, 2022, 2023, 2024, 2025]
+
+    f15 = sorted(pd.Index(focus_fips).astype(str).unique())
+    f29 = sorted(pd.Index(all_fips).astype(str).unique())
+    mat_29 = (
+        weeks_multiyear[weeks_multiyear["fips"].isin(f29)]
+        .pivot(index="cycle", columns=["week", "fips"], values="week_ch")
+        .reindex(columns=pd.MultiIndex.from_product([[1, 2, 3, 4], f29]))
+        .sort_index()
+    )
+    mat_15 = mat_29.reindex(columns=pd.MultiIndex.from_product([[1, 2, 3, 4], f15]))
+    masks = {
+        15: mat_15.dropna().index,
+        29: mat_29.dropna().index,
+    }
+    rules = ["First week only", "All four weeks", "Omit largest month"]
+
+    def _choose_three(tr_frame: pd.DataFrame) -> dict[str, list[str]]:
+        fw = tr_frame[1]
+        all4 = tr_frame[1] + tr_frame[2] + tr_frame[3] + tr_frame[4]
+        return {
+            "First week only": sorted(_top_k_from_scores(fw.sum(), k)),
+            "All four weeks": sorted(_top_k_from_scores(all4.sum(), k)),
+            "Omit largest month": sorted(solve_gamma_robust_milp(fw, k=k, gamma=1).selected_fips),
+        }
+
+    detail_rows: list[dict[str, object]] = []
+    baseline_picks: dict[tuple[int, int, str], list[str]] = {}
+
+    for pool in (15, 29):
+        elig_idx = masks[pool]
+        for yr in eval_years:
+            fy = f"FY{yr}"
+            tr = mat_15.loc[elig_idx].loc[: f"{yr - 1}-08"]
+            orig = _choose_three(tr)
+            for r in rules:
+                baseline_picks[(pool, yr, r)] = orig[r]
+
+            for omitted in tr.index:
+                rev = _choose_three(tr.drop(index=omitted))
+                for r in rules:
+                    prev_set = set(orig[r])
+                    repl_set = set(rev[r])
+                    lost = sorted(prev_set - repl_set)
+                    added = sorted(repl_set - prev_set)
+                    detail_rows.append(
+                        {
+                            "train_availability_pool": int(pool),
+                            "rule": r,
+                            "eval_year": fy,
+                            "omitted_cycle": str(omitted),
+                            "original_fips": "|".join(orig[r]),
+                            "revised_fips": "|".join(rev[r]),
+                            "original_counties": _format_counties(orig[r], county_labels),
+                            "revised_counties": _format_counties(rev[r], county_labels),
+                            "lost_counties": _format_counties(lost, county_labels) if lost else "",
+                            "added_counties": _format_counties(added, county_labels) if added else "",
+                            "replacements": int(len(lost)),
+                            "retained": int(len(prev_set & repl_set)),
+                            "changed": bool(prev_set != repl_set),
+                        }
+                    )
+
+    details_df = pd.DataFrame(detail_rows)
+
+    cross_pool_years: dict[str, int] = {}
+    cross_pool_swaps: dict[str, int] = {}
+    for r in rules:
+        diff_yrs = 0
+        diff_swaps = 0
+        for yr in eval_years:
+            p15 = set(baseline_picks[(15, yr, r)])
+            p29 = set(baseline_picks[(29, yr, r)])
+            if p15 != p29:
+                diff_yrs += 1
+                diff_swaps += len(p15 - p29)
+        cross_pool_years[r] = diff_yrs
+        cross_pool_swaps[r] = diff_swaps
+
+    summary_rows: list[dict[str, object]] = []
+    for pool in (15, 29):
+        for r in rules:
+            sub = details_df[
+                (details_df["train_availability_pool"] == pool) & (details_df["rule"] == r)
+            ]
+            n_opps = int(len(sub))
+            n_changed = int(sub["changed"].sum())
+            summary_rows.append(
+                {
+                    "train_availability_pool": int(pool),
+                    "rule": r,
+                    "eligible_year_deletions": n_opps,
+                    "changed_lists": n_changed,
+                    "pct_changed": 100.0 * n_changed / n_opps,
+                    "max_replacements": int(sub["replacements"].max()),
+                    "total_replacements": int(sub["replacements"].sum()),
+                    "distinct_train_cycles": int(sub["omitted_cycle"].nunique()),
+                    "cycles_changing_any_year": int(
+                        sub.loc[sub["changed"], "omitted_cycle"].nunique()
+                    ),
+                    "years_changed_vs_other_pool": int(cross_pool_years[r]),
+                    "total_swaps_vs_other_pool": int(cross_pool_swaps[r]),
+                }
+            )
+
+    summary_df = pd.DataFrame(summary_rows)
+    return summary_df, details_df
+
+
+def eligibility_crossover_event_sensitivity(
+    weeks_multiyear: pd.DataFrame,
+    focus_fips: list[str] | pd.Index,
+    all_fips: list[str] | pd.Index,
+    k: int = 3,
+    eval_years: list[int] | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Compare all 10 rules under 15- vs. 29-county history masks and decompose the Gamma=1 gain by event."""
+    if eval_years is None:
+        eval_years = [2021, 2022, 2023, 2024, 2025]
+
+    f15 = sorted(pd.Index(focus_fips).astype(str).unique())
+    f29 = sorted(pd.Index(all_fips).astype(str).unique())
+    mat_29 = (
+        weeks_multiyear[weeks_multiyear["fips"].isin(f29)]
+        .pivot(index="cycle", columns=["week", "fips"], values="week_ch")
+        .reindex(columns=pd.MultiIndex.from_product([[1, 2, 3, 4], f29]))
+        .sort_index()
+    )
+    mat_15 = mat_29.reindex(columns=pd.MultiIndex.from_product([[1, 2, 3, 4], f15]))
+    masks = {
+        15: mat_15.dropna().index,
+        29: mat_29.dropna().index,
+    }
+    w1_test_all = mat_15[1].dropna()
+
+    monthly_rows: list[dict[str, object]] = []
+    annual_sets: dict[tuple[int, int, str], str] = {}
+
+    for pool in (15, 29):
+        for yr in eval_years:
+            hist = mat_15.loc[masks[pool]].loc[: f"{yr - 1}-08"]
+            te = w1_test_all.loc[f"{yr - 1}-10" : f"{yr}-09"]
+            all4_tr = hist[1] + hist[2] + hist[3] + hist[4]
+            picks = choose_all_rules(all4_tr, hist[1], k=k)
+            for rule, sel in picks.items():
+                sel_sorted = sorted(sel)
+                annual_sets[(pool, yr, rule)] = "|".join(sel_sorted)
+                for cyc, row in te.iterrows():
+                    monthly_rows.append(
+                        {
+                            "train_availability_pool": int(pool),
+                            "eval_year": f"FY{yr}",
+                            "cycle": str(cyc),
+                            "rule": rule,
+                            "captured_ch": float(row[sel_sorted].sum()),
+                            "denominator_ch": float(row.sum()),
+                        }
+                    )
+
+    mdf = pd.DataFrame(monthly_rows)
+    all_rules_list = sorted(mdf["rule"].unique())
+
+    # Part 1: All 10 deployable rules compared on identical 59 scored months
+    agg = (
+        mdf.groupby(["rule", "train_availability_pool"], as_index=False)
+        .agg(
+            n_scored=("cycle", "size"),
+            captured_ch=("captured_ch", "sum"),
+            denominator_ch=("denominator_ch", "sum"),
+        )
+    )
+    piv_ch = agg.pivot(index="rule", columns="train_availability_pool", values="captured_ch")
+    piv_den = agg.pivot(index="rule", columns="train_availability_pool", values="denominator_ch")
+    piv_n = agg.pivot(index="rule", columns="train_availability_pool", values="n_scored")
+
+    all_rules_rows: list[dict[str, object]] = []
+    for r in all_rules_list:
+        den = float(piv_den.at[r, 15])
+        ch15 = float(piv_ch.at[r, 15])
+        ch29 = float(piv_ch.at[r, 29])
+        p15 = 100.0 * ch15 / den
+        p29 = 100.0 * ch29 / den
+        yrs_diff = sum(
+            1 for yr in eval_years if annual_sets[(15, yr, r)] != annual_sets[(29, yr, r)]
+        )
+        all_rules_rows.append(
+            {
+                "rule": r,
+                "n_scored": int(piv_n.at[r, 15]),
+                "denominator_ch": den,
+                "original_15_ch": ch15,
+                "strict_29_ch": ch29,
+                "net_diff_ch": ch29 - ch15,
+                "original_15_pct": p15,
+                "strict_29_pct": p29,
+                "strict_minus_original_pp": p29 - p15,
+                "years_with_different_list": int(yrs_diff),
+            }
+        )
+    all_rules_df = pd.DataFrame(all_rules_rows)
+    all_rules_df["rank_original_15"] = (
+        all_rules_df["original_15_pct"].rank(ascending=False, method="min").astype(int)
+    )
+    all_rules_df["rank_strict_29"] = (
+        all_rules_df["strict_29_pct"].rank(ascending=False, method="min").astype(int)
+    )
+    all_rules_df = all_rules_df.sort_values(
+        ["strict_29_pct", "rule"], ascending=[False, True]
+    ).reset_index(drop=True)
+
+    # Part 2: Event concentration (none, 2024-04, 2020-12, both) for the 3 primary rules
+    focus_rules = ["First week only", "All four weeks", "Omit largest month"]
+    event_rows: list[dict[str, object]] = []
+    for r in focus_rules:
+        sub = mdf[mdf["rule"] == r]
+        cap_piv = sub.pivot(index="cycle", columns="train_availability_pool", values="captured_ch")
+        den_ser = sub[sub["train_availability_pool"] == 15].set_index("cycle")["denominator_ch"]
+        for omit in ([], ["2024-04"], ["2020-12"], ["2024-04", "2020-12"]):
+            rem_cap = cap_piv.drop(index=omit)
+            rem_den = den_ser.drop(index=omit)
+            d_sum = float(rem_den.sum())
+            c15 = float(rem_cap[15].sum())
+            c29 = float(rem_cap[29].sum())
+            p15 = 100.0 * c15 / d_sum
+            p29 = 100.0 * c29 / d_sum
+            event_rows.append(
+                {
+                    "rule": r,
+                    "omitted_cycles": "|".join(omit) if omit else "none",
+                    "n_scored_remaining": int(len(rem_den)),
+                    "denominator_ch": d_sum,
+                    "original_15_ch": c15,
+                    "strict_29_ch": c29,
+                    "net_diff_ch": c29 - c15,
+                    "original_15_pct": p15,
+                    "strict_29_pct": p29,
+                    "strict_minus_original_pp": p29 - p15,
+                }
+            )
+    event_sens_df = pd.DataFrame(event_rows)
+
+    # Part 3: All 1,711 evaluation-cycle pairs for strict-minus-original Gamma=1 (lists held fixed)
+    g1 = mdf[mdf["rule"] == "Omit largest month"]
+    g_piv = g1.pivot(index="cycle", columns="train_availability_pool", values="captured_ch").sort_index()
+    g_den = g1[g1["train_availability_pool"] == 15].set_index("cycle")["denominator_ch"].reindex(g_piv.index)
+    cycles_arr = g_piv.index.tolist()
+    c15_arr = g_piv[15].to_numpy(dtype=float)
+    c29_arr = g_piv[29].to_numpy(dtype=float)
+    den_arr = g_den.to_numpy(dtype=float)
+    tot_15 = float(c15_arr.sum())
+    tot_29 = float(c29_arr.sum())
+    tot_den = float(den_arr.sum())
+
+    pair_rows: list[dict[str, object]] = []
+    for i, j in combinations(range(len(cycles_arr)), 2):
+        rem_den = tot_den - den_arr[i] - den_arr[j]
+        p15 = 100.0 * (tot_15 - c15_arr[i] - c15_arr[j]) / rem_den
+        p29 = 100.0 * (tot_29 - c29_arr[i] - c29_arr[j]) / rem_den
+        diff_pp = p29 - p15
+        pair_rows.append(
+            {
+                "cycle_a": cycles_arr[i],
+                "cycle_b": cycles_arr[j],
+                "original_15_pct": p15,
+                "strict_29_pct": p29,
+                "strict_minus_original_pp": diff_pp,
+                "reversal": bool(diff_pp < 0.0),
+            }
+        )
+    gamma1_pairs_df = (
+        pd.DataFrame(pair_rows)
+        .sort_values(["strict_minus_original_pp", "cycle_a", "cycle_b"])
+        .reset_index(drop=True)
+    )
+    return all_rules_df, event_sens_df, gamma1_pairs_df
+
+
+def shared_mask_calendar_comparison(
+    weeks_multiyear: pd.DataFrame,
+    common_date_df: pd.DataFrame,
+    focus_fips: list[str] | pd.Index,
+    k: int = 3,
+    eval_years: list[int] | None = None,
+) -> pd.DataFrame:
+    """Compare nonoverlapping week predictors on both the original (10/19/28/38/48) and shared (10/17/26/36/46) masks."""
+    if eval_years is None:
+        eval_years = [2021, 2022, 2023, 2024, 2025]
+
+    f15 = sorted(pd.Index(focus_fips).astype(str).unique())
+    mat_15 = (
+        weeks_multiyear[weeks_multiyear["fips"].isin(f15)]
+        .pivot(index="cycle", columns=["week", "fips"], values="week_ch")
+        .reindex(columns=pd.MultiIndex.from_product([[1, 2, 3, 4], f15]))
+        .sort_index()
+    )
+    cd = common_date_df[common_date_df["fips"].isin(f15)].copy()
+    cd["fips"] = cd["fips"].astype(str).str.zfill(5)
+    windows = cd.pivot(index="cycle", columns="fips")
+
+    orig_mask = mat_15.dropna().index
+    shared_mask = orig_mask.intersection(windows.dropna().index)
+
+    rows: list[dict[str, object]] = []
+    for mask_name, eligible in [("original", orig_mask), ("shared", shared_mask)]:
+        by_pred: dict[str, dict[str, object]] = {}
+        for yr in eval_years:
+            tr = mat_15.loc[eligible].loc[: f"{yr - 1}-08"]
+            te = mat_15[1].loc[f"{yr - 1}-10" : f"{yr}-09"].dropna()
+            preds: dict[str, pd.Series] = {f"Week {w}": tr[w].sum() for w in (1, 2, 3, 4)}
+            preds["Weeks 2-4"] = preds["Week 2"] + preds["Week 3"] + preds["Week 4"]
+            preds["All four"] = preds["Week 1"] + preds["Weeks 2-4"]
+            if mask_name == "shared":
+                preds["Day 1 everywhere"] = (
+                    windows["common_day_1_w1_ch"].reindex(columns=f15).loc[tr.index].sum()
+                )
+                preds["Day 5 everywhere"] = (
+                    windows["common_day_5_w1_ch"].reindex(columns=f15).loc[tr.index].sum()
+                )
+            for name, scores in preds.items():
+                sel = _top_k_from_scores(scores, k)
+                entry = by_pred.setdefault(
+                    name, {"train_counts": [], "n_scored": 0, "captured_ch": 0.0, "denominator_ch": 0.0}
+                )
+                entry["train_counts"].append(int(len(tr)))  # type: ignore[union-attr]
+                entry["n_scored"] = int(entry["n_scored"]) + int(len(te))
+                entry["captured_ch"] = float(entry["captured_ch"]) + float(te[sel].to_numpy().sum())
+                entry["denominator_ch"] = float(entry["denominator_ch"]) + float(te.to_numpy().sum())
+
+        for name, entry in by_pred.items():
+            cap = float(entry["captured_ch"])
+            den = float(entry["denominator_ch"])
+            rows.append(
+                {
+                    "mask": mask_name,
+                    "predictor": name,
+                    "train_counts": "/".join(map(str, entry["train_counts"])),  # type: ignore[arg-type]
+                    "n_scored": int(entry["n_scored"]),
+                    "captured_ch": cap,
+                    "denominator_ch": den,
+                    "coverage_pct": 100.0 * cap / den,
+                }
+            )
+
+    return (
+        pd.DataFrame(rows)
+        .sort_values(["mask", "coverage_pct", "predictor"], ascending=[True, False, True])
+        .reset_index(drop=True)
+    )

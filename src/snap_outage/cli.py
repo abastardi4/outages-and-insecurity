@@ -19,6 +19,10 @@ import sklearn
 from snap_outage.config import (
     DATA_DIR,
     DEFAULT_ANCHOR_HOUR,
+    EXTENDED_START_CYCLE,
+    EXTENDED_END_CYCLE,
+    SHORT_START_CYCLE,
+    SHORT_END_CYCLE,
     REPO_ROOT,
     SHORT_TEST_START,
     SHORT_TRAIN_END,
@@ -58,12 +62,15 @@ from snap_outage.validation import (
     common_date_calendar_controls,
     cross_week_prediction_matrix,
     eligibility_crossover_audit,
+    eligibility_crossover_event_sensitivity,
     evaluate_picks,
     leave_one_test_month_out,
+    list_stability_audit,
     normalization_cross_evaluation,
     paired_month_deletion_sensitivity,
     rolling_5yr_decision_diagnostics,
     rolling_multiyear_backtest,
+    shared_mask_calendar_comparison,
     split_history_with_audit,
     state_matched_screen_benchmark,
 )
@@ -118,26 +125,43 @@ def validate_reference_panel_agreement(
     ref: pd.DataFrame, weeks_2yr: pd.DataFrame, weeks_6yr: pd.DataFrame
 ) -> None:
     """Verify exact agreement of county FIPS, food-insecurity rates, and issuance days across inputs."""
-    ref_map = ref.set_index("fips")[["state", "food_pct", "state_food_pct", "issue_day"]].sort_index()
-    for label, panel in [("2yr", weeks_2yr), ("6yr", weeks_6yr)]:
-        p_meta = (
-            panel.drop_duplicates("fips")
-            .set_index("fips")[["state", "food_pct", "state_food_pct", "issue_day"]]
-            .sort_index()
+    if ref["fips"].isna().any() or not ref["fips"].is_unique:
+        raise ValueError("Missing or duplicate FIPS in county reference")
+    if ref[["food_pct", "state_food_pct"]].isna().any().any():
+        raise ValueError("Missing food_pct or state_food_pct in county reference")
+
+    keys = ["fips", "cycle", "week"]
+    reference = ref.set_index("fips")
+    for label, panel, start, end in [
+        ("2yr", weeks_2yr, SHORT_START_CYCLE, SHORT_END_CYCLE),
+        ("6yr", weeks_6yr, EXTENDED_START_CYCLE, EXTENDED_END_CYCLE),
+    ]:
+        expected = pd.MultiIndex.from_product(
+            [reference.index, pd.period_range(start, end, freq="M").astype(str), (1, 2, 3, 4)],
+            names=keys,
         )
-        if not ref_map.index.equals(p_meta.index):
-            raise ValueError(f"County FIPS mismatch between reference table and {label} panel")
-        if not (ref_map["state"] == p_meta["state"]).all():
-            raise ValueError(f"State label mismatch between reference table and {label} panel")
-        if not np.allclose(ref_map["food_pct"], p_meta["food_pct"], atol=1e-9):
-            raise ValueError(f"food_pct mismatch between reference table and {label} panel")
-        if not np.allclose(ref_map["state_food_pct"], p_meta["state_food_pct"], atol=1e-9):
-            raise ValueError(f"state_food_pct mismatch between reference table and {label} panel")
-        if not (ref_map["issue_day"].astype(int) == p_meta["issue_day"].astype(int)).all():
-            raise ValueError(f"issue_day mismatch between reference table and {label} panel")
-    # Ensure 2-year panel cycles are an exact subset of the 6-year panel
-    if not set(weeks_2yr["cycle"].unique()).issubset(set(weeks_6yr["cycle"].unique())):
-        raise ValueError("2-year panel contains cycles not present in 6-year panel")
+        observed = pd.MultiIndex.from_frame(panel[keys])
+        if not observed.is_unique or len(observed) != len(expected) or not observed.isin(expected).all():
+            raise ValueError(f"Missing, duplicate or unexpected county-week key in {label} panel")
+
+        # A missing reading has a row with a null measurement. A missing key is a data error.
+        for col in ("state", "county", "food_pct", "state_food_pct", "issue_day"):
+            expected_values = panel["fips"].map(reference[col])
+            mismatch = panel[col].isna() | expected_values.isna() | panel[col].ne(expected_values)
+            if mismatch.any():
+                row = panel.loc[mismatch, keys].iloc[0].to_dict()
+                raise ValueError(f"{col} mismatch in {label} panel at {row}")
+
+    above = ref["food_pct"].gt(ref["state_food_pct"])
+    if ref["above_state"].isna().any() or not ref["above_state"].eq(above).all():
+        raise ValueError("above_state mismatch with the strict above-state rate rule")
+
+    short = weeks_2yr.set_index(keys).sort_index()
+    long = weeks_6yr.set_index(keys).reindex(short.index)
+    try:
+        pd.testing.assert_frame_equal(short, long, check_exact=True, check_like=True, check_dtype=False)
+    except AssertionError as err:
+        raise ValueError("Overlapping 2yr and 6yr panel values differ") from err
 
 
 def _sanitize_for_json(obj: object) -> object:
@@ -194,7 +218,6 @@ def run_all(
     mcc_series = ref.set_index("fips")["customers_modeled"]
     labels = (ref.set_index("fips")["county"] + ", " + ref.set_index("fips")["state"]).to_dict()
     # Derive cohort strictly from the authoritative reference table
-    focus_fips = sorted(ref.loc[ref["above_state"], "fips"].astype(str).tolist())
     all_fips = sorted(ref["fips"].astype(str).tolist())
 
     path_2yr = proc_dir / "county_weeks_2023_2025.csv"
@@ -210,6 +233,7 @@ def run_all(
     common_dates_df["fips"] = common_dates_df["fips"].str.zfill(5)
 
     validate_reference_panel_agreement(ref, weeks_2yr, weeks_6yr)
+    focus_fips = sorted(ref.loc[ref["above_state"], "fips"].astype(str).tolist())
 
     # Phase 2: Timing exposure, sensitivity checks, and MCC peak audit
     cycles_2yr = compare_weeks(weeks_2yr)
@@ -368,6 +392,11 @@ def run_all(
     cd_detail.to_csv(results_dir / "common_date_controls_detail.csv", index=False)
     cd_month.to_csv(results_dir / "common_date_controls_by_month.csv", index=False)
 
+    cal_shared = shared_mask_calendar_comparison(
+        weeks_6yr, common_dates_df, focus_fips, k=3
+    )
+    cal_shared.to_csv(results_dir / "calendar_controls_shared_mask.csv", index=False)
+
     norm_cross, norm_cross_annual = normalization_cross_evaluation(
         weeks_6yr, focus_fips, mcc_series, k=3, county_labels=labels
     )
@@ -385,6 +414,19 @@ def run_all(
     )
     elig_cross_sum.to_csv(results_dir / "eligibility_crossover.csv", index=False)
     elig_cross_picks.to_csv(results_dir / "eligibility_crossover_picks.csv", index=False)
+
+    list_stab_sum, list_stab_det = list_stability_audit(
+        weeks_6yr, focus_fips, all_fips, k=3, county_labels=labels
+    )
+    list_stab_sum.to_csv(results_dir / "list_stability_summary.csv", index=False)
+    list_stab_det.to_csv(results_dir / "list_stability_details.csv", index=False)
+
+    elig_all_rules, elig_event_sens, gamma1_pairs = eligibility_crossover_event_sensitivity(
+        weeks_6yr, focus_fips, all_fips, k=3
+    )
+    elig_all_rules.to_csv(results_dir / "eligibility_all_rules_59m.csv", index=False)
+    elig_event_sens.to_csv(results_dir / "eligibility_event_sensitivity.csv", index=False)
+    gamma1_pairs.to_csv(results_dir / "gamma1_crossover_pair_deletions.csv", index=False)
 
     roll_cap, roll_diag, paired_two = rolling_5yr_decision_diagnostics(
         weeks_6yr, weeks_6yr_mid, focus_fips, k=3
@@ -559,9 +601,22 @@ def run_all(
             for mode, df in paired_del.items()
         },
         "common_date_controls": records_for_json(cd_summary),
+        "calendar_controls_shared_mask": records_for_json(cal_shared),
         "cross_week_controls_w1": records_for_json(w1_controls),
         "cross_week_matrix_4x4": records_for_json(matrix_4x4),
         "eligibility_crossover": records_for_json(elig_cross_sum),
+        "list_stability": records_for_json(list_stab_sum),
+        "eligibility_all_rules_59m": records_for_json(elig_all_rules),
+        "eligibility_event_sensitivity": records_for_json(elig_event_sens),
+        "gamma1_crossover_pairs_summary": {
+            "n_pairs": int(len(gamma1_pairs)),
+            "n_reversals": int(gamma1_pairs["reversal"].sum()),
+            "min_diff_pp": round(float(gamma1_pairs["strict_minus_original_pp"].min()), 4),
+            "min_pair": [
+                str(gamma1_pairs.iloc[0]["cycle_a"]),
+                str(gamma1_pairs.iloc[0]["cycle_b"]),
+            ],
+        },
         "normalization_cross_eval": records_for_json(norm_cross),
         "common_calendar_screening": records_for_json(common_cal),
         "state_matched_screens": records_for_json(state_screens),
