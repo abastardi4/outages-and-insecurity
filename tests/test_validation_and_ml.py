@@ -205,8 +205,37 @@ def test_full_expanding_ml_hedge_ties_and_reference_stack_contract(tmp_path: Pat
     # Every decision selects 3 distinct valid counties
     assert ledger["selected_fips"].apply(lambda s: len(set(s.split("|"))) == 3).all()
 
-    # Exact reference-environment ML fixture check (frozen values for scikit-learn 1.8.0+)
-    if tuple(int(p) for p in sklearn.__version__.split(".")[:2]) >= (1, 8):
+    # Exact reference-environment ML fixture check (frozen values for scikit-learn 1.8.0;
+    # compares regenerated tmp_path outputs against immutable fixture under tests/fixtures/)
+    if sklearn.__version__ == "1.8.0":
+        fixture_path = REPO_ROOT / "tests" / "fixtures" / "reference_ml_selections_py314_sklearn180.csv"
+        expected = pd.read_csv(fixture_path).sort_values(["cycle", "method"]).reset_index(drop=True)
+        regen_scored = ledger[ledger["outcome_eligible"]].copy()
+        regen_scored["selected_fips_sorted"] = regen_scored["selected_fips"].apply(
+            lambda s: "|".join(sorted(str(s).split("|")))
+        )
+        regen_cmp = (
+            regen_scored[["cycle", "method", "selected_fips_sorted", "selected_ch", "eligible_total"]]
+            .sort_values(["cycle", "method"])
+            .reset_index(drop=True)
+        )
+        assert len(regen_cmp) == len(expected) == 59 * 17
+        assert (regen_cmp["cycle"] == expected["cycle"]).all()
+        assert (regen_cmp["method"] == expected["method"]).all()
+        assert (regen_cmp["selected_fips_sorted"] == expected["selected_fips_sorted"]).all()
+        assert np.allclose(
+            regen_cmp["selected_ch"].to_numpy(dtype=float),
+            expected["selected_ch"].to_numpy(dtype=float),
+            rtol=1e-10,
+            atol=1e-6,
+        )
+        assert np.allclose(
+            regen_cmp["eligible_total"].to_numpy(dtype=float),
+            expected["eligible_total"].to_numpy(dtype=float),
+            rtol=1e-10,
+            atol=1e-6,
+        )
+
         apr_row = ledger[
             (ledger["cycle"] == "2024-04")
             & (ledger["method"] == "ML: Decision Tree (log1p, +prior mean)")
