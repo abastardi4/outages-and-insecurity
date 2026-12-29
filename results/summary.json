@@ -1,8 +1,8 @@
 {
   "provenance": {
-    "git_commit": "f8bde09831258d9db9b34e7566bf3ccb7ef9bc70",
+    "git_commit": "9a25983d21ff8d370249f20fbe6ddf2277f451be",
     "git_dirty": false,
-    "source_sha256": "fed87af2ee0897d916834723d66ef741af292fd49e94a29824355b07ba36934f",
+    "source_sha256": "1a19ed8bc63219123458ce238574511c2769724592b4b2e2a31e654eef7c189a",
     "python_version": "3.14.0",
     "platform": "macOS-14.7.1-arm64-arm-64bit-Mach-O",
     "packages": {

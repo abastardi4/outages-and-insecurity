@@ -1,0 +1,77 @@
+{
+  "study_source_digest": "1a19ed8bc63219123458ce238574511c2769724592b4b2e2a31e654eef7c189a",
+  "study_commit": "9a25983d21ff8d370249f20fbe6ddf2277f451be",
+  "charts": [
+    {
+      "stem": "01_county_screen",
+      "alt": "15 of 29 counties qualified. Seven were in NH, one in RI and seven in VT.",
+      "source_sha256": {
+        "data/reference/county_food_insecurity.csv": "b05da5466548b41a1c888ecd77dfa9fb6961c6ec8614a13fe1cfa297d6cc2e1e"
+      }
+    },
+    {
+      "stem": "02_annual_coverage",
+      "alt": "Annual lists covered 45.08%, 40.25% and 33.85% of recorded Week 1 customer-hours, respectively.",
+      "source_sha256": {
+        "results/rolling_5yr_summary_abs.csv": "e4fa2336ae1425484db3c335980d8abf5e00e7bc899c0c8467e6a7f0bea42b73"
+      }
+    },
+    {
+      "stem": "03_county_swaps",
+      "alt": "Only two years differed. Week 1 selected Carroll instead of Grafton in FY2021 and Belknap instead of Windham in FY2025.",
+      "source_sha256": {
+        "results/rolling_5yr_annual_picks_abs.csv": "b629236ecc4b64f0aa14f99eff1b87ba3debbff3a90977b683ff39d578435985",
+        "data/reference/county_food_insecurity.csv": "b05da5466548b41a1c888ecd77dfa9fb6961c6ec8614a13fe1cfa297d6cc2e1e"
+      }
+    },
+    {
+      "stem": "04_list_turnover",
+      "alt": "Removing a training month changed nine of 143 lists for each simple rule and 18 for the robust rule.",
+      "source_sha256": {
+        "results/list_stability_summary.csv": "ed1e0e4a0a16ce31139da4cd7844342e18a805e9580a02e7e87f83f098699c25"
+      }
+    },
+    {
+      "stem": "05_history_rule",
+      "alt": "Requiring all 29 counties to have observations in training raises robust coverage from 33.85% to 51.89%.",
+      "source_sha256": {
+        "results/eligibility_all_rules_59m.csv": "aa44ef5e04b0fd6d54538858f17f9b126b26b59d63e496e0a818c611f4bc7951"
+      }
+    },
+    {
+      "stem": "06_two_months",
+      "alt": "The robust rule gained 18.04 percentage points with stricter training. Omitting both months changes the gap to minus 0.58.",
+      "source_sha256": {
+        "results/eligibility_event_sensitivity.csv": "2e4065634e8066499dd9f557b82a73c8e670e6cc420df8e9d34df14839bc2851"
+      }
+    },
+    {
+      "stem": "07_strict_head_to_head",
+      "alt": "The 1.58 point lead over Week 1 comes from FY2021 alone. Excluding December 2020 gives Week 1 a 0.95 point lead.",
+      "source_sha256": {
+        "results/eligibility_crossover_picks.csv": "8af91634b922c565a2cf8d5f2b1b3bd21b6d58b12926e11acf106b361515bf49",
+        "data/processed/county_weeks_2019_2025.csv": "b169cffaf0a4038d1f56905508e16e532f6f72f7fdd55e36c77c6811ee32c76f",
+        "data/reference/county_food_insecurity.csv": "b05da5466548b41a1c888ecd77dfa9fb6961c6ec8614a13fe1cfa297d6cc2e1e"
+      }
+    },
+    {
+      "stem": "08_monthly_methods",
+      "alt": "Monthly prior mean reached 45.64%, Hedge 44.97% and the two trees 43.47% and 43.35%.",
+      "source_sha256": {
+        "results/ml_tree_ablation.csv": "5d2d914b4a3713bcde51d2529d988b4a6ee2fd7b1d3fe2d222ccea6f99886311",
+        "results/expanding_ml_online_summary.csv": "a89af10b32eeb5e36698bfbaa5c2785e7921b5e7a9e70ebfd0f49ec601cc4e29"
+      }
+    },
+    {
+      "stem": "09_screen_benchmark",
+      "alt": "46.33% of state-matched groups covered more regional hours using Week 1 and 60.17% using all four weeks.",
+      "source_sha256": {
+        "results/state_matched_screens.csv": "1175380b274cc25a6586ccd9bc0d164cb3023314a8bab925f3aa8f2ad858feb5"
+      }
+    }
+  ],
+  "supplementary": {
+    "strict_head_to_head.csv": "Sources as for chart 07",
+    "matched_turnover.csv": "1397c946976f1bbfc0569910e02cdd9af8ae96cdac19b5b44bd8d87f2902d58e"
+  }
+}

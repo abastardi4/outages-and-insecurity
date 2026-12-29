@@ -1,0 +1,4 @@
+rule,n,changes_15,changes_29
+First week only,93,6,5
+All four weeks,93,6,15
+Omit largest month,93,14,8
