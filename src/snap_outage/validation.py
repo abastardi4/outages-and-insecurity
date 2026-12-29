@@ -564,6 +564,11 @@ def paired_month_deletion_sensitivity(
     train_months = sorted(set().union(*(set(a.index) for _, a, _, _, _, _ in folds)))
     test_months = sorted(set().union(*(set(e.index) for _, _, _, e, _, _ in folds)))
 
+    baseline_delta = sum(
+        float(e[pick_w1].to_numpy().sum() - e[pick_all4].to_numpy().sum())
+        for _, _, _, e, pick_w1, pick_all4 in folds
+    )
+
     def _run_trial(drop_cycle: str, mode: str) -> dict[str, object]:
         w1_num = 0.0
         all4_num = 0.0
@@ -607,7 +612,7 @@ def paired_month_deletion_sensitivity(
             "first_week_only_pct": w1_pct,
             "all_four_weeks_pct": all4_pct,
             "diff_w1_minus_all4_pp": diff_pp,
-            "reversal": bool(diff_pp < 0.0),
+            "reversal": bool(baseline_delta * diff_pp < 0.0),
             "n_folds_changed_w1": len(changed_w1),
             "n_folds_changed_all4": len(changed_all4),
             "changed_years_w1": ",".join(changed_w1),
@@ -1360,7 +1365,7 @@ def rolling_5yr_decision_diagnostics(
                 "cycle_a": cycles_arr[i],
                 "cycle_b": cycles_arr[j],
                 "diff_w1_minus_all4_pp": d_pp,
-                "reversal": bool(d_pp < 0.0),
+                "reversal": bool(tot_diff * d_pp < 0.0),
             }
         )
     paired_two_df = pd.DataFrame(pair_rows).sort_values("diff_w1_minus_all4_pp").reset_index(drop=True)
@@ -1589,6 +1594,10 @@ def eligibility_crossover_event_sensitivity(
     if eval_years is None:
         eval_years = [2021, 2022, 2023, 2024, 2025]
 
+    if (not eval_years or len(set(eval_years)) != len(eval_years)
+            or not set(eval_years).issubset(range(2021, 2026))):
+        raise ValueError("eval_years must be a nonempty subset of FY2021–FY2025 without duplicates")
+
     f15 = sorted(pd.Index(focus_fips).astype(str).unique())
     f29 = sorted(pd.Index(all_fips).astype(str).unique())
     mat_29 = (
@@ -1682,11 +1691,17 @@ def eligibility_crossover_event_sensitivity(
     # Part 2: Event concentration (none, 2024-04, 2020-12, both) for the 3 primary rules
     focus_rules = ["First week only", "All four weeks", "Omit largest month"]
     event_rows: list[dict[str, object]] = []
+    # These cycles are post-hoc diagnostics for the published study.
+    # A subset run should only report omissions it can actually score.
+    available = set(mdf["cycle"])
+    events = [m for m in ("2024-04", "2020-12") if m in available]
+    omissions = [list(group) for n in range(len(events) + 1)
+                 for group in combinations(events, n)]
     for r in focus_rules:
         sub = mdf[mdf["rule"] == r]
         cap_piv = sub.pivot(index="cycle", columns="train_availability_pool", values="captured_ch")
         den_ser = sub[sub["train_availability_pool"] == 15].set_index("cycle")["denominator_ch"]
-        for omit in ([], ["2024-04"], ["2020-12"], ["2024-04", "2020-12"]):
+        for omit in omissions:
             rem_cap = cap_piv.drop(index=omit)
             rem_den = den_ser.drop(index=omit)
             d_sum = float(rem_den.sum())
@@ -1722,6 +1737,8 @@ def eligibility_crossover_event_sensitivity(
     tot_29 = float(c29_arr.sum())
     tot_den = float(den_arr.sum())
 
+    # Strict history can trail on a subset of years. A tie is not a reversal.
+    baseline_delta = tot_29 - tot_15
     pair_rows: list[dict[str, object]] = []
     for i, j in combinations(range(len(cycles_arr)), 2):
         rem_den = tot_den - den_arr[i] - den_arr[j]
@@ -1735,7 +1752,7 @@ def eligibility_crossover_event_sensitivity(
                 "original_15_pct": p15,
                 "strict_29_pct": p29,
                 "strict_minus_original_pp": diff_pp,
-                "reversal": bool(diff_pp < 0.0),
+                "reversal": bool(baseline_delta * diff_pp < 0.0),
             }
         )
     gamma1_pairs_df = (

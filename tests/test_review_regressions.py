@@ -97,7 +97,7 @@ def test_list_stability_audit_exact_counts():
 
 
 def test_eligibility_crossover_event_sensitivity_and_pairs():
-    """Verify Gamma=1 ranks #1 of 10 on strict history and two storms drive the entire +18.04 pp gain."""
+    """Verify Gamma=1 ranks #1 of 10 on strict history and two evaluation months drive the entire +18.04 pp gain."""
     ref = load_reference_counties()
     focus = sorted(ref.loc[ref["above_state"], "fips"].tolist())
     all29 = sorted(ref["fips"].tolist())
@@ -139,3 +139,58 @@ def test_shared_mask_calendar_comparison():
     assert float(cal.loc[("shared", "Week 1"), "coverage_pct"]) == pytest.approx(45.0850, abs=1e-3)
     assert float(cal.loc[("shared", "Day 5 everywhere"), "coverage_pct"]) == pytest.approx(50.0610, abs=1e-3)
     assert float(cal.loc[("shared", "Day 1 everywhere"), "coverage_pct"]) == pytest.approx(44.4750, abs=1e-3)
+
+
+@pytest.mark.parametrize(
+    "year,events,n",
+    [
+        (2021, {"none", "2020-12"}, 11),
+        (2022, {"none"}, 12),
+        (2024, {"none", "2024-04"}, 12),
+        (2025, {"none"}, 12),
+    ],
+)
+def test_event_subset_omissions_and_relative_reversals(year, events, n):
+    ref = load_reference_counties()
+    focus = sorted(ref.loc[ref["above_state"], "fips"].tolist())
+    weeks = load_weeks(DATA_PROC_DIR / "county_weeks_2019_2025.csv")
+    scores, omissions, pairs = eligibility_crossover_event_sensitivity(
+        weeks, focus, ref["fips"], eval_years=[year]
+    )
+    assert set(scores.n_scored) == {n}
+    assert set(omissions.omitted_cycles) == events
+    assert len(omissions) == 3 * len(events)
+    assert len(pairs) == n * (n - 1) // 2
+    baseline = scores.set_index("rule").at["Omit largest month", "strict_minus_original_pp"]
+    if year == 2022:
+        assert baseline < 0
+    elif year == 2025:
+        assert baseline == 0
+    delta = pairs.strict_minus_original_pp
+    expected = ((baseline < 0) & (delta > 0)) | ((baseline > 0) & (delta < 0))
+    assert (pairs.reversal == expected).all()
+
+
+@pytest.mark.parametrize("years", [[], [2024, 2024], [2020], [2026]])
+def test_invalid_event_years(years):
+    with pytest.raises(ValueError, match="eval_years"):
+        eligibility_crossover_event_sensitivity(pd.DataFrame(), [], [], eval_years=years)
+
+
+def test_negative_baseline_reversals():
+    from snap_outage.validation import (
+        paired_month_deletion_sensitivity,
+        rolling_5yr_decision_diagnostics,
+    )
+    ref = load_reference_counties()
+    ids = ref.loc[ref.above_state, "fips"].tolist()
+    w = load_weeks(DATA_PROC_DIR / "county_weeks_2019_2025.csv")
+    midnight = load_weeks(DATA_PROC_DIR / "county_weeks_2019_2025_midnight.csv")
+    audit = paired_month_deletion_sensitivity(w, ids, k=2)
+    cap, _, pairs = rolling_5yr_decision_diagnostics(w, midnight, ids, k=2)
+    assert cap.loc[cap.k == 2, "pooled_gap_pp"].item() < 0
+    assert len(pairs) == 1711
+    for frame, expected in [(audit["delete_test"], 0), (audit["delete_train"], 3),
+                            (audit["delete_both"], 3), (pairs, 2)]:
+        assert (frame.reversal == (frame.diff_w1_minus_all4_pp > 0)).all()
+        assert frame.reversal.sum() == expected
